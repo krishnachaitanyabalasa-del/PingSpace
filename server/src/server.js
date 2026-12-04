@@ -1,13 +1,18 @@
+import http from 'node:http';
 import app from './app.js';
 import env from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
+import { closeSocketServer, initSocketServer } from './socket/index.js';
 
 let httpServer;
 
 const startServer = async () => {
   await connectDB();
 
-  httpServer = app.listen(env.port, () => {
+  httpServer = http.createServer(app);
+  initSocketServer(httpServer);
+
+  httpServer.listen(env.port, () => {
     console.log(
       `[Server] PingSpace API listening on http://localhost:${env.port}${env.apiPrefix} (${env.nodeEnv})`
     );
@@ -16,6 +21,8 @@ const startServer = async () => {
 
 const shutdown = async (signal) => {
   console.log(`[Server] Received ${signal}. Shutting down gracefully...`);
+  await closeSocketServer();
+
   if (httpServer) {
     httpServer.close(async () => {
       await disconnectDB();

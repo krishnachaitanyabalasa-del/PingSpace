@@ -16,6 +16,10 @@ const env = {
   apiPrefix: process.env.API_PREFIX || '/api/v1',
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/pingspace',
   corsOrigins: parseOrigins(process.env.CORS_ORIGIN || 'http://localhost:5173'),
+  jwtSecret: process.env.JWT_SECRET || 'pingspace-dev-jwt-secret-change-in-production',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  jwtCookieName: process.env.JWT_COOKIE_NAME || 'pingspace_token',
+  cookieMaxAgeMs: Number(process.env.COOKIE_MAX_AGE_MS) || 7 * 24 * 60 * 60 * 1000,
 };
 
 export default env;

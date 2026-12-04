@@ -24,18 +24,18 @@ class ErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-100">
-          <div className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-slate-900 p-6 shadow-xl">
-            <h1 className="text-lg font-semibold text-rose-400">
+        <div className="flex min-h-dvh items-center justify-center bg-[#EFF6FF] p-6 text-slate-900">
+          <div className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-6 shadow-xl shadow-sky-950/10">
+            <h1 className="font-display text-lg font-bold text-rose-600">
               Something went wrong
             </h1>
-            <p className="mt-2 text-sm text-slate-300">
+            <p className="mt-2 text-sm text-slate-600">
               {this.state.error?.message || 'An unexpected UI error occurred.'}
             </p>
             <button
               type="button"
               onClick={this.handleReset}
-              className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-500"
+              className="mt-4 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700"
             >
               Try again
             </button>

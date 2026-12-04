@@ -46,6 +46,15 @@ const normalizeError = (err) => {
     );
   }
 
+  // JWT errors
+  if (err.name === 'TokenExpiredError') {
+    return ApiError.unauthorized('Session expired. Please sign in again.', 'TOKEN_EXPIRED');
+  }
+
+  if (err.name === 'JsonWebTokenError') {
+    return ApiError.unauthorized('Invalid authentication token', 'INVALID_TOKEN');
+  }
+
   return new ApiError(
     err.statusCode || HTTP_STATUS.INTERNAL_SERVER_ERROR,
     err.message || 'Internal server error',
