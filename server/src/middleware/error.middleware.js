@@ -15,6 +15,13 @@ const normalizeError = (err) => {
     return ApiError.badRequest('Malformed JSON payload', null, 'INVALID_JSON');
   }
 
+  // Oversized JSON / URL-encoded body
+  if (err.type === 'entity.too.large' || err.status === 413) {
+    return new ApiError(413, 'Request payload exceeds the maximum allowed size', {
+      code: 'PAYLOAD_TOO_LARGE',
+    });
+  }
+
   // Mongoose invalid ObjectId / cast failure
   if (err.name === 'CastError') {
     return ApiError.badRequest(

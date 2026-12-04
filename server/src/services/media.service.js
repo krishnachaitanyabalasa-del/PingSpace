@@ -81,7 +81,7 @@ export const uploadConversationMedia = async ({
       sender: currentUserId,
       clientMessageId,
     })
-      .populate('sender', 'name username email profilePicture bio isOnline lastSeenAt')
+      .populate('sender', 'name username profilePicture')
       .lean();
 
     if (existing) {

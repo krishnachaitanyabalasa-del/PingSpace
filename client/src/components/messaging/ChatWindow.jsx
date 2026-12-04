@@ -48,6 +48,10 @@ const ChatWindow = memo(
     onRefreshMessages,
     onLoadOlderMessages,
     onSendMessage,
+    onSendMedia,
+    onRetryMediaUpload,
+    onDismissFailedMessage,
+    onMediaError,
     conversationsCount,
     friendsCount,
     incomingCount,
@@ -421,6 +425,8 @@ const ChatWindow = memo(
                         isLastInGroup={item.isLastInGroup}
                         peerId={peer?._id}
                         onReply={handleReply}
+                        onRetryUpload={onRetryMediaUpload}
+                        onDismissFailed={onDismissFailedMessage}
                       />
                     )
                   )}
@@ -464,6 +470,8 @@ const ChatWindow = memo(
               onCancelReply={handleCancelReply}
               onTypingChange={onTypingChange}
               onSendMessage={onSendMessage}
+              onSendMedia={onSendMedia}
+              onMediaError={onMediaError}
               focusSignal={focusSignal}
             />
           </div>

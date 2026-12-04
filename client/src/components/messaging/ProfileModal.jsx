@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react';
 import { ImagePlus, Loader2, Save, X } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
 
+const ALLOWED_AVATAR_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
 const ProfileModal = ({ open, user, onClose, onSave }) => {
   const [form, setForm] = useState({
     name: user?.name || '',
@@ -39,7 +46,7 @@ const ProfileModal = ({ open, user, onClose, onSave }) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    if (!ALLOWED_AVATAR_TYPES.has(file.type)) {
       setError('Please select a valid image file (PNG, JPG, WEBP, or GIF).');
       return;
     }

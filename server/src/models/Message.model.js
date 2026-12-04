@@ -148,7 +148,10 @@ messageSchema.index({ conversation: 1, deletedAt: 1, createdAt: 1, _id: 1 });
 messageSchema.index({ sender: 1, createdAt: -1 });
 messageSchema.index(
   { conversation: 1, sender: 1, clientMessageId: 1 },
-  { unique: true, sparse: true }
+  {
+    unique: true,
+    partialFilterExpression: { clientMessageId: { $type: 'string' } },
+  }
 );
 
 const Message = mongoose.model('Message', messageSchema);

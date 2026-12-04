@@ -1,5 +1,11 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
-import { Loader2, SendHorizontal, Smile, X } from 'lucide-react';
+import { Film, Loader2, Mic, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
+import VoiceRecorder from '@/components/messaging/VoiceRecorder';
+import {
+  ACCEPT_MEDIA_INPUT,
+  formatFileSize,
+  validateClientMediaFile,
+} from '@/utils/mediaValidation';
 
 const EmojiPicker = lazy(() => import('@/components/messaging/EmojiPicker'));
 
@@ -21,15 +27,35 @@ const MessageComposer = memo(
     onCancelReply,
     onTypingChange,
     onSendMessage,
+    onSendMedia,
+    onMediaError,
     focusSignal,
   }) => {
     const [draft, setDraft] = useState('');
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+    const [stagedMedia, setStagedMedia] = useState(null);
+    const [isRecordingVoice, setIsRecordingVoice] = useState(false);
 
     const textareaRef = useRef(null);
+    const fileInputRef = useRef(null);
+    const stagedMediaRef = useRef(null);
     const typingTimeoutRef = useRef(null);
     const lastTypingEmitRef = useRef(0);
     const isTypingActiveRef = useRef(false);
+
+    useEffect(() => {
+      stagedMediaRef.current = stagedMedia;
+    }, [stagedMedia]);
+
+    const clearStagedMedia = (revoke = true) => {
+      if (revoke && stagedMediaRef.current?.previewUrl) {
+        URL.revokeObjectURL(stagedMediaRef.current.previewUrl);
+      }
+      setStagedMedia(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    };
 
     const stopTypingNow = () => {
       if (typingTimeoutRef.current) {
@@ -45,6 +71,8 @@ const MessageComposer = memo(
     useEffect(() => {
       setDraft('');
       setShowEmojiPicker(false);
+      setIsRecordingVoice(false);
+      clearStagedMedia(true);
       lastTypingEmitRef.current = 0;
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
@@ -63,6 +91,9 @@ const MessageComposer = memo(
       () => () => {
         if (typingTimeoutRef.current) {
           clearTimeout(typingTimeoutRef.current);
+        }
+        if (stagedMediaRef.current?.previewUrl) {
+          URL.revokeObjectURL(stagedMediaRef.current.previewUrl);
         }
       },
       []
@@ -125,13 +156,59 @@ const MessageComposer = memo(
       });
     };
 
+    const stageMediaFile = (file) => {
+      const validation = validateClientMediaFile(file);
+      if (!validation.valid) {
+        onMediaError?.('Unsupported or invalid file', validation.error);
+        return;
+      }
+
+      if (stagedMediaRef.current?.previewUrl) {
+        URL.revokeObjectURL(stagedMediaRef.current.previewUrl);
+      }
+
+      const previewUrl = URL.createObjectURL(file);
+      setStagedMedia({
+        file,
+        mediaKind: validation.mediaKind,
+        previewUrl,
+      });
+      setShowEmojiPicker(false);
+    };
+
+    const handleFileSelect = (e) => {
+      const file = e.target.files?.[0];
+      if (e.target) {
+        e.target.value = '';
+      }
+      if (!file) return;
+      stageMediaFile(file);
+    };
+
     const submit = async () => {
       const trimmed = draft.trim();
-      if (!trimmed || sendingMessage || !conversationId) return;
+      if ((!trimmed && !stagedMedia) || sendingMessage || !conversationId) return;
 
       stopTypingNow();
       const replyId = replyTo?._id;
       const previousDraft = draft;
+
+      if (stagedMedia && onSendMedia) {
+        const payload = {
+          file: stagedMedia.file,
+          mediaKind: stagedMedia.mediaKind,
+          previewUrl: stagedMedia.previewUrl,
+          content: trimmed,
+          replyToId: replyId,
+        };
+        setDraft('');
+        setStagedMedia(null);
+        onCancelReply?.();
+        setShowEmojiPicker(false);
+        await onSendMedia(payload);
+        return;
+      }
+
       setDraft('');
       onCancelReply?.();
       setShowEmojiPicker(false);
@@ -154,6 +231,8 @@ const MessageComposer = memo(
       }
     };
 
+    const canSubmit = (Boolean(draft.trim()) || Boolean(stagedMedia)) && !sendingMessage;
+
     return (
       <div className="relative border-t border-sky-200/80 bg-white/95 px-3 py-3 backdrop-blur-md sm:px-5">
         {showEmojiPicker && (
@@ -173,7 +252,16 @@ const MessageComposer = memo(
               <p className="font-semibold text-sky-800">
                 Replying to {replyTo.sender?.name || 'Message'}
               </p>
-              <p className="truncate text-slate-600">{replyTo.content}</p>
+              <p className="truncate text-slate-600">
+                {replyTo.content ||
+                  (replyTo.messageType === 'image'
+                    ? '📷 Photo'
+                    : replyTo.messageType === 'video'
+                      ? '🎬 Video'
+                      : replyTo.messageType === 'audio'
+                        ? '🎤 Voice message'
+                        : 'Attachment')}
+              </p>
             </div>
             <button
               type="button"
@@ -186,53 +274,129 @@ const MessageComposer = memo(
           </div>
         )}
 
-        <form onSubmit={handleFormSubmit} className="mx-auto flex max-w-3xl items-end gap-2">
-          <button
-            type="button"
-            onClick={() => setShowEmojiPicker((prev) => !prev)}
-            aria-label="Toggle emoji picker"
-            aria-expanded={showEmojiPicker}
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none ${
-              showEmojiPicker
-                ? 'border-sky-300 bg-sky-100 text-sky-700'
-                : 'border-sky-200 bg-sky-50/70 text-slate-500 hover:bg-sky-100 hover:text-sky-700'
-            }`}
-          >
-            <Smile className="h-5 w-5" />
-          </button>
+        {stagedMedia && (
+          <div className="mx-auto mb-2.5 flex max-w-3xl items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/80 p-2.5">
+            <div className="flex min-w-0 items-center gap-3">
+              {stagedMedia.mediaKind === 'image' && (
+                <img
+                  src={stagedMedia.previewUrl}
+                  alt={stagedMedia.file.name}
+                  className="h-12 w-12 shrink-0 rounded-xl object-cover ring-1 ring-sky-200"
+                />
+              )}
+              {stagedMedia.mediaKind === 'video' && (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700 ring-1 ring-sky-200">
+                  <Film className="h-5 w-5" />
+                </div>
+              )}
+              {stagedMedia.mediaKind === 'audio' && (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700 ring-1 ring-sky-200">
+                  <Mic className="h-5 w-5" />
+                </div>
+              )}
 
-          <div className="relative flex-1">
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              maxLength={4000}
-              value={draft}
-              onChange={handleDraftChange}
-              onBlur={stopTypingNow}
-              onKeyDown={handleKeyDown}
-              placeholder={`Message ${peerName}...`}
-              aria-label={`Message ${peerName}`}
-              className="ps-scroll block max-h-[132px] w-full resize-none rounded-2xl border border-sky-200 bg-sky-50/50 px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none"
-            />
-            {draft.length > 3500 && (
-              <span className="absolute right-3 bottom-1.5 text-[10px] font-medium text-amber-600 tabular-nums">
-                {draft.length}/4000
-              </span>
-            )}
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-slate-900">
+                  {stagedMedia.file.name}
+                </p>
+                <p className="text-[11px] text-slate-500 tabular-nums">
+                  {stagedMedia.mediaKind.toUpperCase()} • {formatFileSize(stagedMedia.file.size)}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => clearStagedMedia(true)}
+              aria-label="Remove attachment"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-sky-100 hover:text-rose-600"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
+        )}
 
-          <button
-            type="submit"
-            disabled={!draft.trim() || sendingMessage}
-            aria-label="Send message"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-600 text-white shadow-xs transition hover:bg-sky-700 active:scale-95 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-sky-200 disabled:text-sky-400"
-          >
-            {sendingMessage ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
-            ) : (
-              <SendHorizontal className="h-5 w-5" />
-            )}
-          </button>
+        <form onSubmit={handleFormSubmit} className="mx-auto flex max-w-3xl items-end gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={ACCEPT_MEDIA_INPUT}
+            onChange={handleFileSelect}
+            aria-label="Upload image, video, or audio file"
+            className="hidden"
+          />
+
+          {!isRecordingVoice && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowEmojiPicker((prev) => !prev)}
+                aria-label="Toggle emoji picker"
+                aria-expanded={showEmojiPicker}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border transition focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none ${
+                  showEmojiPicker
+                    ? 'border-sky-300 bg-sky-100 text-sky-700'
+                    : 'border-sky-200 bg-sky-50/70 text-slate-500 hover:bg-sky-100 hover:text-sky-700'
+                }`}
+              >
+                <Smile className="h-5 w-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach media file"
+                title="Attach photo, video, or audio"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-sky-200 bg-sky-50/70 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none"
+              >
+                <Paperclip className="h-5 w-5" />
+              </button>
+
+              <div className="relative flex-1">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  maxLength={4000}
+                  value={draft}
+                  onChange={handleDraftChange}
+                  onBlur={stopTypingNow}
+                  onKeyDown={handleKeyDown}
+                  placeholder={stagedMedia ? 'Add a caption (optional)...' : `Message ${peerName}...`}
+                  aria-label={`Message ${peerName}`}
+                  className="ps-scroll block max-h-[132px] w-full resize-none rounded-2xl border border-sky-200 bg-sky-50/50 px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none"
+                />
+                {draft.length > 3500 && (
+                  <span className="absolute right-3 bottom-1.5 text-[10px] font-medium text-amber-600 tabular-nums">
+                    {draft.length}/4000
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+
+          {!stagedMedia && !draft.trim() && (
+            <VoiceRecorder
+              disabled={sendingMessage}
+              onRecorded={stageMediaFile}
+              onError={(msg) => onMediaError?.('Voice recording error', msg)}
+              onRecordingStateChange={setIsRecordingVoice}
+            />
+          )}
+
+          {!isRecordingVoice && (
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              aria-label="Send message"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sky-600 text-white shadow-xs transition hover:bg-sky-700 active:scale-95 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-sky-200 disabled:text-sky-400"
+            >
+              {sendingMessage ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <SendHorizontal className="h-5 w-5" />
+              )}
+            </button>
+          )}
         </form>
       </div>
     );

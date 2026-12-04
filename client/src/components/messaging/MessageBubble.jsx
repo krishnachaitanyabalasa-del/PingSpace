@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -43,16 +43,17 @@ const resolveAttachmentKind = (attachment, messageType) => {
   return 'file';
 };
 
-const MessageBubble = ({
-  message,
-  isOwn,
-  isFirstInGroup,
-  isLastInGroup,
-  peerId,
-  onReply,
-  onRetryUpload,
-  onDismissFailed,
-}) => {
+const MessageBubble = memo(
+  ({
+    message,
+    isOwn,
+    isFirstInGroup,
+    isLastInGroup,
+    peerId,
+    onReply,
+    onRetryUpload,
+    onDismissFailed,
+  }) => {
   const [lightboxSrc, setLightboxSrc] = useState(null);
 
   const attachments = Array.isArray(message.attachments) ? message.attachments : [];
@@ -151,6 +152,7 @@ const MessageBubble = ({
                           src={att.url}
                           alt={att.fileName || 'Image attachment'}
                           loading="lazy"
+                          decoding="async"
                           className="max-h-72 w-full rounded-xl object-cover transition hover:opacity-95"
                         />
                       </button>
@@ -358,6 +360,8 @@ const MessageBubble = ({
       )}
     </>
   );
-};
+});
+
+MessageBubble.displayName = 'MessageBubble';
 
 export default MessageBubble;
