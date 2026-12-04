@@ -1,0 +1,44 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import morgan from 'morgan';
+import env from './config/env.js';
+import apiRoutes from './routes/index.js';
+import notFoundHandler from './middleware/notFound.middleware.js';
+import errorHandler from './middleware/error.middleware.js';
+
+const app = express();
+
+// Security and cross-origin middleware
+app.use(helmet());
+app.use(
+  cors({
+    origin: env.corsOrigins,
+    credentials: true,
+  })
+);
+
+// Request logging and body parsers
+if (!env.isProd) {
+  app.use(morgan('dev'));
+}
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// Root probe
+app.get('/', (_req, res) => {
+  res.json({
+    name: 'PingSpace API',
+    status: 'running',
+    apiPrefix: env.apiPrefix,
+  });
+});
+
+// Versioned API routes
+app.use(env.apiPrefix, apiRoutes);
+
+// 404 and centralized error handling
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+export default app;
