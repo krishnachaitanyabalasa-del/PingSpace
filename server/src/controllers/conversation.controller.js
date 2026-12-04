@@ -48,12 +48,13 @@ export const openDirectConversation = asyncHandler(async (req, res) => {
  * GET /api/v1/conversations/:conversationId/messages
  */
 export const listMessages = asyncHandler(async (req, res) => {
-  const { limit, before } = req.query;
+  const { limit, before, after } = req.query;
   const result = await getConversationMessages({
     conversationId: req.params.conversationId,
     currentUserId: req.user._id,
     limit,
     before,
+    after,
   });
 
   res.status(HTTP_STATUS.OK).json(
@@ -61,7 +62,12 @@ export const listMessages = asyncHandler(async (req, res) => {
       statusCode: HTTP_STATUS.OK,
       message: 'Messages retrieved successfully',
       data: result,
-      meta: { count: result.messages.length, hasMore: result.hasMore },
+      meta: {
+        count: result.messages.length,
+        hasMore: result.hasMore,
+        nextCursor: result.nextCursor,
+        latestCursor: result.latestCursor,
+      },
     })
   );
 });

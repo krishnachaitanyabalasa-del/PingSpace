@@ -1,31 +1,34 @@
+import { memo, useMemo } from 'react';
 import { Loader2, MessageCircle, UserMinus, Users } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
 import EmptyState from '@/components/messaging/EmptyState';
 import { DirectorySkeletonList } from '@/components/messaging/LoadingSkeletons';
 import { formatPresence } from '@/utils/formatters';
 
-const FriendsSection = ({
-  friends,
-  loading,
-  searchQuery,
-  busyKey,
-  onStartChat,
-  onRemoveFriend,
-  onOpenDiscover,
-}) => {
-  if (loading) {
-    return <DirectorySkeletonList count={5} />;
-  }
-
-  const normalized = searchQuery.trim().toLowerCase();
-  const filtered = normalized
-    ? friends.filter(
+const FriendsSection = memo(
+  ({
+    friends,
+    loading,
+    searchQuery,
+    busyKey,
+    onStartChat,
+    onRemoveFriend,
+    onOpenDiscover,
+  }) => {
+    const normalized = searchQuery.trim().toLowerCase();
+    const filtered = useMemo(() => {
+      if (!normalized) return friends;
+      return friends.filter(
         (friend) =>
           friend.name?.toLowerCase().includes(normalized) ||
           friend.username?.toLowerCase().includes(normalized) ||
           friend.email?.toLowerCase().includes(normalized)
-      )
-    : friends;
+      );
+    }, [friends, normalized]);
+
+    if (loading) {
+      return <DirectorySkeletonList count={5} />;
+    }
 
   if (filtered.length === 0) {
     if (normalized) {
@@ -123,6 +126,8 @@ const FriendsSection = ({
       })}
     </div>
   );
-};
+});
+
+FriendsSection.displayName = 'FriendsSection';
 
 export default FriendsSection;

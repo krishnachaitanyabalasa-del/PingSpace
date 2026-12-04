@@ -46,6 +46,17 @@ const normalizeError = (err) => {
     );
   }
 
+  // Multer upload errors (e.g. > 50 MB)
+  if (err.name === 'MulterError') {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return new ApiError(413, 'File exceeds the 50 MB maximum size limit', {
+        code: 'FILE_TOO_LARGE',
+        details: { maxSizeBytes: 50 * 1024 * 1024 },
+      });
+    }
+    return ApiError.badRequest(err.message || 'File upload failed', null, 'UPLOAD_ERROR');
+  }
+
   // JWT errors
   if (err.name === 'TokenExpiredError') {
     return ApiError.unauthorized('Session expired. Please sign in again.', 'TOKEN_EXPIRED');

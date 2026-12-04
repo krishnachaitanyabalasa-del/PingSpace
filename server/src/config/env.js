@@ -20,6 +20,12 @@ const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   jwtCookieName: process.env.JWT_COOKIE_NAME || 'pingspace_token',
   cookieMaxAgeMs: Number(process.env.COOKIE_MAX_AGE_MS) || 7 * 24 * 60 * 60 * 1000,
+  cloudinary: {
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
+    apiKey: process.env.CLOUDINARY_API_KEY || '',
+    apiSecret: process.env.CLOUDINARY_API_SECRET || '',
+    folder: process.env.CLOUDINARY_FOLDER || 'pingspace/media',
+  },
 };
 
 export default env;

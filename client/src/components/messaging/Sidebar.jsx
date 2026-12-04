@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import {
   Compass,
   Loader2,
@@ -23,44 +24,48 @@ const NAV_ITEMS = [
   { id: 'discover', label: 'Search', icon: Compass },
 ];
 
-const Sidebar = ({
-  user,
-  isDemo,
-  connectionStatus = 'connected',
-  activeTab,
-  onTabChange,
-  onOpenProfile,
-  onLogout,
-  // Conversations
-  conversations,
-  loadingConversations,
-  activeConversationId,
-  typingByConversation,
-  onSelectConversation,
-  // Friends & Requests
-  friends,
-  incomingRequests,
-  outgoingRequests,
-  loadingFriends,
-  busyKey,
-  onStartChat,
-  onRemoveFriend,
-  onAcceptRequest,
-  onRejectRequest,
-  onCancelRequest,
-  onSendRequest,
-  // Search
-  localFilter,
-  onLocalFilterChange,
-  userSearchQuery,
-  onUserSearchQueryChange,
-  onUserSearchSubmit,
-  userSearchResults,
-  searchingUsers,
-  hasSearchedUsers,
-}) => {
-  const totalUnread = conversations.reduce((sum, conv) => sum + (conv.unreadCount || 0), 0);
-  const incomingCount = incomingRequests.length;
+const Sidebar = memo(
+  ({
+    user,
+    isDemo,
+    connectionStatus = 'connected',
+    activeTab,
+    onTabChange,
+    onOpenProfile,
+    onLogout,
+    // Conversations
+    conversations,
+    loadingConversations,
+    activeConversationId,
+    typingByConversation,
+    onSelectConversation,
+    // Friends & Requests
+    friends,
+    incomingRequests,
+    outgoingRequests,
+    loadingFriends,
+    busyKey,
+    onStartChat,
+    onRemoveFriend,
+    onAcceptRequest,
+    onRejectRequest,
+    onCancelRequest,
+    onSendRequest,
+    // Search
+    localFilter,
+    onLocalFilterChange,
+    userSearchQuery,
+    onUserSearchQueryChange,
+    onUserSearchSubmit,
+    userSearchResults,
+    searchingUsers,
+    hasSearchedUsers,
+  }) => {
+    const totalUnread = useMemo(
+      () => conversations.reduce((sum, conv) => sum + (conv.unreadCount || 0), 0),
+      [conversations]
+    );
+    const incomingCount = incomingRequests.length;
 
   const isDiscoverTab = activeTab === 'discover';
   const currentSearchValue = isDiscoverTab ? userSearchQuery : localFilter;
@@ -311,6 +316,8 @@ const Sidebar = ({
       </div>
     </aside>
   );
-};
+});
+
+Sidebar.displayName = 'Sidebar';
 
 export default Sidebar;

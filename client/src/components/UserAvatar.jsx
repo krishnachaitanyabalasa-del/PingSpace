@@ -1,3 +1,4 @@
+import { memo, useEffect, useState } from 'react';
 import { User } from 'lucide-react';
 
 const SIZES = {
@@ -39,18 +40,28 @@ const getInitials = (name = '') =>
     .map((part) => part[0]?.toUpperCase() || '')
     .join('');
 
-const UserAvatar = ({ src, name, size = 'md', showStatus = false, isOnline = false }) => {
+const UserAvatar = memo(({ src, name, size = 'md', showStatus = false, isOnline = false }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
   const sizeClass = SIZES[size] || SIZES.md;
   const dotClass = DOT_SIZES[size] || DOT_SIZES.md;
   const initials = getInitials(name);
   const toneClass = getToneClass(name);
+  const showImage = Boolean(src) && !imgFailed;
 
   return (
     <div className="relative inline-flex shrink-0">
-      {src ? (
+      {showImage ? (
         <img
           src={src}
           alt={name || 'User avatar'}
+          loading="lazy"
+          decoding="async"
+          onError={() => setImgFailed(true)}
           className={`${sizeClass} rounded-full object-cover ring-1 ring-sky-200`}
         />
       ) : (
@@ -71,6 +82,8 @@ const UserAvatar = ({ src, name, size = 'md', showStatus = false, isOnline = fal
       )}
     </div>
   );
-};
+});
+
+UserAvatar.displayName = 'UserAvatar';
 
 export default UserAvatar;

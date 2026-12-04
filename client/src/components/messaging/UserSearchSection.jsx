@@ -1,20 +1,22 @@
+import { memo } from 'react';
 import { Check, Loader2, MessageCircle, Search, UserPlus, X } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
 import EmptyState from '@/components/messaging/EmptyState';
 import { DirectorySkeletonList } from '@/components/messaging/LoadingSkeletons';
 
-const UserSearchSection = ({
-  query,
-  results,
-  searching,
-  hasSearched,
-  busyKey,
-  onSendRequest,
-  onCancelRequest,
-  onAcceptRequest,
-  onRejectRequest,
-  onStartChat,
-}) => {
+const UserSearchSection = memo(
+  ({
+    query,
+    results,
+    searching,
+    hasSearched,
+    busyKey,
+    onSendRequest,
+    onCancelRequest,
+    onAcceptRequest,
+    onRejectRequest,
+    onStartChat,
+  }) => {
   if (searching) {
     return <DirectorySkeletonList count={4} />;
   }
@@ -147,6 +149,8 @@ const UserSearchSection = ({
       })}
     </div>
   );
-};
+});
+
+UserSearchSection.displayName = 'UserSearchSection';
 
 export default UserSearchSection;

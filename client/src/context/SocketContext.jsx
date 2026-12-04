@@ -5,18 +5,25 @@ import { useToast } from '@/hooks/useToast';
 
 const SocketContext = createContext(null);
 
-const formatPreview = (text = '') => {
-  const clean = text.trim();
-  if (!clean) return 'Sent a new message';
-  return clean.length > 85 ? `${clean.slice(0, 82)}...` : clean;
+const formatPreview = (message) => {
+  const clean = (message?.content || '').trim();
+  if (clean) {
+    return clean.length > 85 ? `${clean.slice(0, 82)}...` : clean;
+  }
+  if (message?.messageType === 'image') return 'Sent a photo';
+  if (message?.messageType === 'video') return 'Sent a video';
+  if (message?.messageType === 'audio') return 'Sent a voice message';
+  return 'Sent a new message';
 };
 
 export const SocketProvider = ({ children }) => {
   const { user, isAuthenticated } = useAuth();
   const toast = useToast();
   const [socket, setSocket] = useState(null);
-  const [connectionStatus, setConnectionStatus] = useState('disconnected');
-
+  const [rawStatus, setRawStatus] = useState('disconnected');
+  const [isBrowserOnline, setIsBrowserOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const activeSocketRef = useRef(null);
   const activeChatRef = useRef({ conversationId: null, isViewingChat: false });
   const notifiedMessageIdsRef = useRef(new Set());
@@ -36,20 +43,43 @@ export const SocketProvider = ({ children }) => {
   }, []);
 
   useEffect(() => {
+    const handleOnline = () => {
+      setIsBrowserOnline(true);
+      const current = activeSocketRef.current;
+      if (current && !current.connected) {
+        setRawStatus('reconnecting');
+        current.connect();
+      }
+    };
+
+    const handleOffline = () => {
+      setIsBrowserOnline(false);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isAuthenticated || !user?._id) {
       if (activeSocketRef.current) {
         activeSocketRef.current.removeAllListeners();
+        activeSocketRef.current.io.off();
         activeSocketRef.current.disconnect();
         activeSocketRef.current = null;
       }
       notifiedMessageIdsRef.current.clear();
       setSocket(null);
-      setConnectionStatus('disconnected');
+      setRawStatus('disconnected');
       return undefined;
     }
 
     const socketUrl = import.meta.env.VITE_SOCKET_URL || undefined;
-    setConnectionStatus('connecting');
+    setRawStatus('connecting');
 
     const instance = io(socketUrl, {
       withCredentials: true,
@@ -66,23 +96,23 @@ export const SocketProvider = ({ children }) => {
     setSocket(instance);
 
     const handleConnect = () => {
-      setConnectionStatus('connected');
+      setRawStatus('connected');
     };
 
     const handleDisconnect = () => {
-      setConnectionStatus('disconnected');
+      setRawStatus('disconnected');
     };
 
     const handleReconnectAttempt = () => {
-      setConnectionStatus('reconnecting');
+      setRawStatus('reconnecting');
     };
 
     const handleReconnect = () => {
-      setConnectionStatus('connected');
+      setRawStatus('connected');
     };
 
     const handleConnectError = () => {
-      setConnectionStatus((prev) => (prev === 'connected' ? 'reconnecting' : 'disconnected'));
+      setRawStatus((prev) => (prev === 'connected' ? 'reconnecting' : 'disconnected'));
     };
 
     const handleFriendNotification = (payload) => {
@@ -114,7 +144,6 @@ export const SocketProvider = ({ children }) => {
       const currentUserId = userIdRef.current;
       const senderId = (message.sender?._id || message.sender || '').toString();
 
-      // Never notify users about their own messages
       if (!senderId || (currentUserId && senderId === currentUserId)) {
         return;
       }
@@ -139,7 +168,7 @@ export const SocketProvider = ({ children }) => {
       }
 
       const senderName = message.sender?.name || 'New message';
-      toastRef.current.info(`Message from ${senderName}`, formatPreview(message.content));
+      toastRef.current.info(`Message from ${senderName}`, formatPreview(message));
     };
 
     instance.on('connect', handleConnect);
@@ -164,7 +193,7 @@ export const SocketProvider = ({ children }) => {
         activeSocketRef.current = null;
       }
       setSocket(null);
-      setConnectionStatus('disconnected');
+      setRawStatus('disconnected');
     };
   }, [isAuthenticated, user?._id]);
 
@@ -199,15 +228,18 @@ export const SocketProvider = ({ children }) => {
     []
   );
 
+  const connectionStatus = !isBrowserOnline ? 'offline' : rawStatus;
+
   const value = useMemo(
     () => ({
       socket,
       connectionStatus,
+      isBrowserOnline,
       isConnected: connectionStatus === 'connected',
       emitWithAck,
       setActiveChatView,
     }),
-    [socket, connectionStatus, emitWithAck, setActiveChatView]
+    [socket, connectionStatus, isBrowserOnline, emitWithAck, setActiveChatView]
   );
 
   return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;

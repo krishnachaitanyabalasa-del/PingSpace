@@ -1,26 +1,25 @@
+import { memo, useMemo } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
 import EmptyState from '@/components/messaging/EmptyState';
 import { ConversationSkeletonList } from '@/components/messaging/LoadingSkeletons';
 import { formatConversationTime } from '@/utils/formatters';
 
-const ConversationList = ({
-  conversations,
-  loading,
-  activeConversationId,
-  currentUserId,
-  searchQuery,
-  typingByConversation = {},
-  onSelectConversation,
-  onOpenDiscover,
-}) => {
-  if (loading) {
-    return <ConversationSkeletonList />;
-  }
-
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filtered = normalizedQuery
-    ? conversations.filter((conv) => {
+const ConversationList = memo(
+  ({
+    conversations,
+    loading,
+    activeConversationId,
+    currentUserId,
+    searchQuery,
+    typingByConversation = {},
+    onSelectConversation,
+    onOpenDiscover,
+  }) => {
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const filtered = useMemo(() => {
+      if (!normalizedQuery) return conversations;
+      return conversations.filter((conv) => {
         const peerName = conv.otherParticipant?.name || conv.name || '';
         const peerUsername = conv.otherParticipant?.username || '';
         const preview = conv.lastMessage?.content || '';
@@ -29,8 +28,12 @@ const ConversationList = ({
           peerUsername.toLowerCase().includes(normalizedQuery) ||
           preview.toLowerCase().includes(normalizedQuery)
         );
-      })
-    : conversations;
+      });
+    }, [conversations, normalizedQuery]);
+
+    if (loading) {
+      return <ConversationSkeletonList />;
+    }
 
   if (filtered.length === 0) {
     if (normalizedQuery) {
@@ -70,10 +73,19 @@ const ConversationList = ({
           lastMsg?.sender?._id === currentUserId || lastMsg?.sender === currentUserId;
         const typingList = typingByConversation[conv._id] || [];
         const isTypingHere = typingList.length > 0;
+        const mediaFallback =
+          lastMsg?.messageType === 'image'
+            ? '📷 Photo'
+            : lastMsg?.messageType === 'video'
+              ? '🎬 Video'
+              : lastMsg?.messageType === 'audio'
+                ? '🎤 Voice message'
+                : '';
+        const bodyPreview = lastMsg?.content || mediaFallback;
         const previewText = isTypingHere
           ? `${typingList[0].userName?.split(' ')[0] || displayName.split(' ')[0]} is typing...`
-          : lastMsg?.content
-            ? `${sentByMe ? 'You: ' : ''}${lastMsg.content}`
+          : bodyPreview
+            ? `${sentByMe ? 'You: ' : ''}${bodyPreview}`
             : 'No messages yet — say hello!';
 
         return (
@@ -139,6 +151,8 @@ const ConversationList = ({
       })}
     </div>
   );
-};
+});
+
+ConversationList.displayName = 'ConversationList';
 
 export default ConversationList;

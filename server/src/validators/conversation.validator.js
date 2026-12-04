@@ -5,6 +5,19 @@ const objectIdSchema = z
   .trim()
   .regex(/^[0-9a-fA-F]{24}$/, 'Invalid resource ID format');
 
+const cursorSchema = z
+  .string()
+  .trim()
+  .refine(
+    (val) => {
+      const [isoPart, idPart] = val.split('_');
+      const dateOk = !Number.isNaN(Date.parse(isoPart));
+      const idOk = !idPart || /^[0-9a-fA-F]{24}$/.test(idPart);
+      return dateOk && idOk;
+    },
+    { message: 'Invalid pagination cursor format' }
+  );
+
 export const directConversationSchema = z.object({
   recipientId: objectIdSchema,
 });
@@ -14,8 +27,9 @@ export const conversationIdParamSchema = z.object({
 });
 
 export const messagesQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  before: z.string().datetime().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  before: cursorSchema.optional(),
+  after: cursorSchema.optional(),
 });
 
 export const sendMessageSchema = z.object({

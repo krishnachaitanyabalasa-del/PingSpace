@@ -5,13 +5,18 @@ import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import env from './config/env.js';
 import apiRoutes from './routes/index.js';
+import compressResponses from './middleware/compression.middleware.js';
 import notFoundHandler from './middleware/notFound.middleware.js';
 import errorHandler from './middleware/error.middleware.js';
 
 const app = express();
 
 // Security and cross-origin middleware
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 app.use(
   cors({
     origin: env.corsOrigins,
@@ -24,6 +29,7 @@ if (!env.isProd) {
   app.use(morgan('dev'));
 }
 app.use(cookieParser());
+app.use(compressResponses);
 app.use(express.json({ limit: '3mb' }));
 app.use(express.urlencoded({ extended: true, limit: '3mb' }));
 

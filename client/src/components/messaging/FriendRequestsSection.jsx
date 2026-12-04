@@ -1,18 +1,20 @@
+import { memo } from 'react';
 import { Check, Clock, Loader2, UserPlus, Users, X } from 'lucide-react';
 import UserAvatar from '@/components/UserAvatar';
 import EmptyState from '@/components/messaging/EmptyState';
 import { DirectorySkeletonList } from '@/components/messaging/LoadingSkeletons';
 
-const FriendRequestsSection = ({
-  incoming,
-  outgoing,
-  loading,
-  busyKey,
-  onAccept,
-  onReject,
-  onCancel,
-  onOpenDiscover,
-}) => {
+const FriendRequestsSection = memo(
+  ({
+    incoming,
+    outgoing,
+    loading,
+    busyKey,
+    onAccept,
+    onReject,
+    onCancel,
+    onOpenDiscover,
+  }) => {
   if (loading) {
     return <DirectorySkeletonList count={4} />;
   }
@@ -184,6 +186,8 @@ const FriendRequestsSection = ({
       </section>
     </div>
   );
-};
+});
+
+FriendRequestsSection.displayName = 'FriendRequestsSection';
 
 export default FriendRequestsSection;

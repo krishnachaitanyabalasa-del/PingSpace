@@ -53,6 +53,8 @@ const Navbar = () => {
                   <img
                     src={user.profilePicture}
                     alt={user.name}
+                    loading="lazy"
+                    decoding="async"
                     className="h-5 w-5 rounded-full object-cover"
                   />
                 ) : (

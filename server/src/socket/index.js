@@ -111,6 +111,10 @@ export const emitToUsers = (userIds, event, payload) => {
 };
 
 export const initSocketServer = (httpServer) => {
+  if (ioInstance) {
+    return ioInstance;
+  }
+
   ioInstance = new Server(httpServer, {
     cors: {
       origin: env.corsOrigins,
@@ -167,6 +171,38 @@ export const initSocketServer = (httpServer) => {
     } catch (error) {
       console.error('[Socket] Connection hydration error:', error.message);
     }
+
+    const handleRestoreRooms = async ({ conversationIds } = {}, ack) => {
+      try {
+        const validIds = Array.isArray(conversationIds)
+          ? [...new Set(conversationIds.filter((id) => isValidObjectId(id)))]
+          : [];
+
+        if (validIds.length === 0) {
+          safeAck(ack, { ok: true, restoredIds: [] });
+          return;
+        }
+
+        const authorizedDocs = await Conversation.find({
+          _id: { $in: validIds },
+          participants: userId,
+        })
+          .select('_id')
+          .lean();
+
+        const restoredIds = [];
+        for (const doc of authorizedDocs) {
+          const cid = doc._id.toString();
+          authorizedConversations.add(cid);
+          socket.join(getConversationRoom(cid));
+          restoredIds.push(cid);
+        }
+
+        safeAck(ack, { ok: true, restoredIds });
+      } catch (error) {
+        safeAck(ack, { ok: false, message: error.message || 'Unable to restore rooms' });
+      }
+    };
 
     const handleJoinConversation = async ({ conversationId } = {}, ack) => {
       try {
@@ -389,6 +425,7 @@ export const initSocketServer = (httpServer) => {
       socket.removeAllListeners();
     };
 
+    socket.on('conversations:restore', handleRestoreRooms);
     socket.on('conversation:join', handleJoinConversation);
     socket.on('conversation:leave', handleLeaveConversation);
     socket.on('message:send', handleSendMessage);

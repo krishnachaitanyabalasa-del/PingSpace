@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   Conversation,
   CONVERSATION_TYPES,
@@ -8,6 +9,11 @@ import {
 import ApiError from '../utils/ApiError.js';
 
 const PUBLIC_USER_FIELDS = 'name username email profilePicture bio isOnline lastSeenAt';
+const COMPACT_SENDER_FIELDS = 'name username profilePicture';
+const CONVERSATION_SELECT_FIELDS =
+  'type participants name groupAvatar lastMessage lastMessageAt unreadCounts updatedAt';
+const MESSAGE_SELECT_FIELDS =
+  'conversation sender content messageType attachments replyTo clientMessageId deliveredTo readBy isEdited editedAt createdAt';
 
 const getUnreadCountForUser = (unreadCounts, userIdStr) => {
   if (!unreadCounts) return 0;
@@ -17,42 +23,74 @@ const getUnreadCountForUser = (unreadCounts, userIdStr) => {
   return unreadCounts[userIdStr] || 0;
 };
 
+export const encodeMessageCursor = (msg) => {
+  if (!msg?.createdAt || !msg?._id) return null;
+  const iso = new Date(msg.createdAt).toISOString();
+  return `${iso}_${msg._id.toString()}`;
+};
+
+const parseMessageCursor = (rawCursor) => {
+  if (!rawCursor) return null;
+  const [isoPart, idPart] = rawCursor.split('_');
+  const date = new Date(isoPart);
+  if (Number.isNaN(date.getTime())) return null;
+  const objectId =
+    idPart && mongoose.Types.ObjectId.isValid(idPart)
+      ? new mongoose.Types.ObjectId(idPart)
+      : null;
+  return { date, objectId };
+};
+
 export const formatConversationForUser = (conversation, currentUserId) => {
   const userIdStr = currentUserId.toString();
   const obj =
     typeof conversation.toJSON === 'function' ? conversation.toJSON() : { ...conversation };
 
-  const participants = Array.isArray(obj.participants) ? obj.participants : [];
+  const unreadCount = getUnreadCountForUser(
+    conversation.unreadCounts || obj.unreadCounts,
+    userIdStr
+  );
+
+  // Strip raw unreadCounts map to keep API payloads compact
+  const { unreadCounts: _rawUnreadCounts, ...cleanObj } = obj;
+  const participants = Array.isArray(cleanObj.participants) ? cleanObj.participants : [];
   const otherParticipant =
-    obj.type === CONVERSATION_TYPES.DIRECT
+    cleanObj.type === CONVERSATION_TYPES.DIRECT
       ? participants.find((p) => (p._id || p).toString() !== userIdStr) || null
       : null;
 
   return {
-    ...obj,
-    unreadCount: getUnreadCountForUser(conversation.unreadCounts || obj.unreadCounts, userIdStr),
+    ...cleanObj,
+    unreadCount,
     otherParticipant,
   };
 };
 
 const populateConversation = (query) =>
-  query.populate([
+  query.select(CONVERSATION_SELECT_FIELDS).populate([
     { path: 'participants', select: PUBLIC_USER_FIELDS },
     {
       path: 'lastMessage',
-      populate: { path: 'sender', select: PUBLIC_USER_FIELDS },
+      select: 'content sender messageType createdAt',
+      populate: { path: 'sender', select: COMPACT_SENDER_FIELDS },
     },
   ]);
 
 const populateMessage = (query) =>
-  query.populate('sender', PUBLIC_USER_FIELDS).populate({
-    path: 'replyTo',
-    select: 'content sender messageType createdAt',
-    populate: { path: 'sender', select: PUBLIC_USER_FIELDS },
-  });
+  query
+    .select(MESSAGE_SELECT_FIELDS)
+    .populate('sender', COMPACT_SENDER_FIELDS)
+    .populate({
+      path: 'replyTo',
+      select: 'content sender messageType createdAt',
+      populate: { path: 'sender', select: COMPACT_SENDER_FIELDS },
+    });
 
 export const assertConversationParticipant = async (conversationId, userId) => {
-  const conversation = await Conversation.findById(conversationId);
+  const conversation = await Conversation.findById(conversationId)
+    .select('participants unreadCounts')
+    .lean();
+
   if (!conversation) {
     throw ApiError.notFound('Conversation not found', 'CONVERSATION_NOT_FOUND');
   }
@@ -99,7 +137,7 @@ export const getOrCreateDirectConversation = async ({ currentUserId, recipientId
     );
   }
 
-  const recipient = await User.findById(recipientId).select(PUBLIC_USER_FIELDS).lean();
+  const recipient = await User.findById(recipientId).select('_id').lean();
   if (!recipient) {
     throw ApiError.notFound('Recipient user not found', 'USER_NOT_FOUND');
   }
@@ -148,24 +186,32 @@ export const markConversationAsRead = async ({ conversationId, currentUserId }) 
     .lean();
 
   const messageIds = unreadMessages.map((m) => m._id.toString());
+  const currentUnread = getUnreadCountForUser(
+    conversation.unreadCounts,
+    currentUserId.toString()
+  );
 
-  await Promise.all([
-    messageIds.length > 0
-      ? Message.updateMany(
-          { _id: { $in: messageIds } },
-          {
-            $addToSet: {
-              readBy: { user: currentUserId, readAt: now },
-              deliveredTo: { user: currentUserId, deliveredAt: now },
-            },
-          }
-        )
-      : Promise.resolve(),
-    Conversation.updateOne(
-      { _id: conversation._id },
-      { $set: { [`unreadCounts.${currentUserId.toString()}`]: 0 } }
-    ),
-  ]);
+  if (messageIds.length > 0 || currentUnread > 0) {
+    await Promise.all([
+      messageIds.length > 0
+        ? Message.updateMany(
+            { _id: { $in: messageIds } },
+            {
+              $addToSet: {
+                readBy: { user: currentUserId, readAt: now },
+                deliveredTo: { user: currentUserId, deliveredAt: now },
+              },
+            }
+          )
+        : Promise.resolve(),
+      currentUnread > 0
+        ? Conversation.updateOne(
+            { _id: conversation._id },
+            { $set: { [`unreadCounts.${currentUserId.toString()}`]: 0 } }
+          )
+        : Promise.resolve(),
+    ]);
+  }
 
   return {
     conversationId: conversation._id.toString(),
@@ -269,35 +315,83 @@ export const markAllPendingMessagesDelivered = async (userId) => {
 };
 
 /**
- * Retrieves paginated messages for a conversation in chronological order and clears unread count.
+ * Retrieves cursor-paginated messages (older via `before` or incremental sync via `after`).
  */
 export const getConversationMessages = async ({
   conversationId,
   currentUserId,
-  limit = 50,
+  limit = 30,
   before,
+  after,
 }) => {
-  await assertConversationParticipant(conversationId, currentUserId);
+  const conversation = await assertConversationParticipant(conversationId, currentUserId);
 
   const filter = {
     conversation: conversationId,
     deletedAt: null,
   };
 
-  if (before) {
-    filter.createdAt = { $lt: new Date(before) };
+  let messages;
+  let hasMore = false;
+
+  if (after) {
+    const parsedAfter = parseMessageCursor(after);
+    if (parsedAfter) {
+      filter.$or = parsedAfter.objectId
+        ? [
+            { createdAt: { $gt: parsedAfter.date } },
+            { createdAt: parsedAfter.date, _id: { $gt: parsedAfter.objectId } },
+          ]
+        : [{ createdAt: { $gt: parsedAfter.date } }];
+    }
+
+    const rows = await populateMessage(
+      Message.find(filter).sort({ createdAt: 1, _id: 1 }).limit(limit + 1)
+    ).lean();
+
+    hasMore = rows.length > limit;
+    messages = hasMore ? rows.slice(0, limit) : rows;
+  } else {
+    const parsedBefore = parseMessageCursor(before);
+    if (parsedBefore) {
+      filter.$or = parsedBefore.objectId
+        ? [
+            { createdAt: { $lt: parsedBefore.date } },
+            { createdAt: parsedBefore.date, _id: { $lt: parsedBefore.objectId } },
+          ]
+        : [{ createdAt: { $lt: parsedBefore.date } }];
+    }
+
+    const rows = await populateMessage(
+      Message.find(filter).sort({ createdAt: -1, _id: -1 }).limit(limit + 1)
+    ).lean();
+
+    hasMore = rows.length > limit;
+    messages = (hasMore ? rows.slice(0, limit) : rows).reverse();
   }
 
-  const rows = await populateMessage(
-    Message.find(filter).sort({ createdAt: -1 }).limit(limit + 1)
-  ).lean();
+  const userIdStr = currentUserId.toString();
+  const hasUnreadInBatch = messages.some((m) => {
+    const senderId = (m.sender?._id || m.sender || '').toString();
+    if (senderId === userIdStr) return false;
+    return !(m.readBy || []).some((r) => (r.user?._id || r.user)?.toString() === userIdStr);
+  });
 
-  const hasMore = rows.length > limit;
-  const messages = (hasMore ? rows.slice(0, limit) : rows).reverse();
+  if (hasUnreadInBatch || getUnreadCountForUser(conversation.unreadCounts, userIdStr) > 0) {
+    await markConversationAsRead({ conversationId, currentUserId });
+  }
 
-  await markConversationAsRead({ conversationId, currentUserId });
+  const nextCursor =
+    hasMore && messages.length > 0 ? encodeMessageCursor(messages[0]) : null;
+  const latestCursor =
+    messages.length > 0 ? encodeMessageCursor(messages[messages.length - 1]) : null;
 
-  return { messages, hasMore };
+  return {
+    messages,
+    hasMore,
+    nextCursor,
+    latestCursor,
+  };
 };
 
 /**
@@ -306,7 +400,9 @@ export const getConversationMessages = async ({
 export const createMessage = async ({
   conversationId,
   currentUserId,
-  content,
+  content = '',
+  messageType = MESSAGE_TYPES.TEXT,
+  attachments = [],
   replyTo,
   clientMessageId,
   deliveredToUserIds = [],
@@ -337,7 +433,9 @@ export const createMessage = async ({
       _id: replyTo,
       conversation: conversationId,
       deletedAt: null,
-    }).lean();
+    })
+      .select('_id')
+      .lean();
     if (!parentMessage) {
       throw ApiError.notFound('Referenced reply message not found', 'REPLY_NOT_FOUND');
     }
@@ -354,7 +452,8 @@ export const createMessage = async ({
       conversation: conversationId,
       sender: currentUserId,
       content,
-      messageType: MESSAGE_TYPES.TEXT,
+      messageType,
+      attachments,
       replyTo: replyTo || null,
       ...(clientMessageId ? { clientMessageId } : {}),
       deliveredTo: initialDelivered,

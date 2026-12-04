@@ -3,16 +3,34 @@ import mongoose from 'mongoose';
 export const MESSAGE_TYPES = Object.freeze({
   TEXT: 'text',
   IMAGE: 'image',
+  VIDEO: 'video',
+  AUDIO: 'audio',
   FILE: 'file',
   SYSTEM: 'system',
 });
 
 const attachmentSchema = new mongoose.Schema(
   {
+    mediaId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'MediaAsset',
+      default: null,
+    },
     url: { type: String, required: true, trim: true },
+    cloudinaryUrl: { type: String, default: '', trim: true, select: false },
+    publicId: { type: String, default: '', trim: true },
+    mediaKind: {
+      type: String,
+      enum: ['image', 'video', 'audio', 'file'],
+      default: 'file',
+    },
     mimeType: { type: String, default: '', trim: true },
     fileName: { type: String, default: '', trim: true },
+    format: { type: String, default: '', trim: true },
     sizeBytes: { type: Number, default: 0, min: 0 },
+    width: { type: Number, default: null },
+    height: { type: Number, default: null },
+    duration: { type: Number, default: null },
   },
   { _id: false }
 );
@@ -124,9 +142,9 @@ messageSchema.pre('validate', function ensureContentOrAttachment(next) {
   next();
 });
 
-// Fast paginated message retrieval and sender/soft-delete filtering
-messageSchema.index({ conversation: 1, createdAt: -1 });
-messageSchema.index({ conversation: 1, deletedAt: 1, createdAt: -1 });
+// Fast deterministic cursor pagination and sender/soft-delete filtering
+messageSchema.index({ conversation: 1, deletedAt: 1, createdAt: -1, _id: -1 });
+messageSchema.index({ conversation: 1, deletedAt: 1, createdAt: 1, _id: 1 });
 messageSchema.index({ sender: 1, createdAt: -1 });
 messageSchema.index(
   { conversation: 1, sender: 1, clientMessageId: 1 },

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   fetchConversationMessages,
   fetchConversations,
   openDirectConversation,
   sendConversationMessage,
+  uploadConversationMedia,
 } from '@/api/conversationApi';
 import {
   acceptFriendRequest,
@@ -28,10 +29,17 @@ import { useAuth } from '@/hooks/useAuth';
 import { useSocket } from '@/hooks/useSocket';
 import { useToast } from '@/hooks/useToast';
 
+const PAGE_SIZE = 30;
+
 const createClientMessageId = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const encodeClientCursor = (msg) => {
+  if (!msg?.createdAt || !msg?._id) return null;
+  return `${new Date(msg.createdAt).toISOString()}_${msg._id}`;
+};
 
 const mergeUniqueMessage = (prevMessages, incoming) => {
   if (!incoming) return prevMessages;
@@ -46,6 +54,22 @@ const mergeUniqueMessage = (prevMessages, incoming) => {
     return next;
   }
   return [...prevMessages, incoming];
+};
+
+const mergeMessageList = (existing, incomingBatch, position = 'append') => {
+  if (!Array.isArray(incomingBatch) || incomingBatch.length === 0) return existing;
+  const byKey = new Map();
+  const ordered = position === 'prepend' ? [...incomingBatch, ...existing] : [...existing, ...incomingBatch];
+
+  for (const msg of ordered) {
+    const key = msg._id || msg.clientMessageId;
+    if (!key) continue;
+    byKey.set(key, msg);
+  }
+
+  return Array.from(byKey.values()).sort(
+    (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
+  );
 };
 
 const patchUserPresence = (userObj, targetUserId, isOnline, lastSeenAt) => {
@@ -76,6 +100,8 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
 
   const [messages, setMessages] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [typingByConversation, setTypingByConversation] = useState({});
 
@@ -91,6 +117,8 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   const [searchingUsers, setSearchingUsers] = useState(false);
   const [hasSearchedUsers, setHasSearchedUsers] = useState(false);
 
+  // Caching & deduplication refs
+  const messageCacheRef = useRef(new Map());
   const demoNoticeShownRef = useRef(false);
   const activeConversationIdRef = useRef(activeConversationId);
   const activeTabRef = useRef(activeTab);
@@ -98,7 +126,11 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   const userSearchQueryRef = useRef(userSearchQuery);
   const executeUserSearchRef = useRef(null);
   const typingExpiryTimersRef = useRef(new Map());
+  const failedMediaRef = useRef(new Map());
   const wasDisconnectedRef = useRef(false);
+  const inFlightConversationsRef = useRef(false);
+  const inFlightFriendsRef = useRef(false);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
@@ -148,21 +180,40 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
     }
   }, [demoMode, toast]);
 
+  const updateCacheForConversation = useCallback((convId, updater) => {
+    if (!convId) return;
+    const prev = messageCacheRef.current.get(convId) || {
+      messages: [],
+      hasMore: false,
+      nextCursor: null,
+      latestCursor: null,
+    };
+    const next = typeof updater === 'function' ? updater(prev) : updater;
+    messageCacheRef.current.set(convId, next);
+  }, []);
+
   const displayedConversations = demoMode ? demoState.conversations : conversations;
   const displayedFriends = demoMode ? demoState.friends : friends;
   const displayedIncoming = demoMode ? demoState.incomingRequests : incomingRequests;
   const displayedOutgoing = demoMode ? demoState.outgoingRequests : outgoingRequests;
 
-  const activeConversation =
-    displayedConversations.find((c) => c._id === activeConversationId) || null;
+  const activeConversation = useMemo(
+    () => displayedConversations.find((c) => c._id === activeConversationId) || null,
+    [displayedConversations, activeConversationId]
+  );
 
-  const displayedMessages = demoMode
-    ? demoState.messagesByConversation[activeConversationId] || []
-    : messages;
+  const displayedMessages = useMemo(
+    () =>
+      demoMode
+        ? demoState.messagesByConversation[activeConversationId] || []
+        : messages,
+    [demoMode, demoState, activeConversationId, messages]
+  );
 
   const loadConversations = useCallback(
     async (silent = false) => {
-      if (demoMode) return;
+      if (demoMode || inFlightConversationsRef.current) return;
+      inFlightConversationsRef.current = true;
       if (!silent) setLoadingConversations(true);
       try {
         const res = await fetchConversations();
@@ -172,6 +223,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
           toast.error('Failed to load conversations', err.message);
         }
       } finally {
+        inFlightConversationsRef.current = false;
         if (!silent) setLoadingConversations(false);
       }
     },
@@ -180,7 +232,8 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
 
   const loadFriendsAndRequests = useCallback(
     async (silent = false) => {
-      if (demoMode) return;
+      if (demoMode || inFlightFriendsRef.current) return;
+      inFlightFriendsRef.current = true;
       if (!silent) setLoadingFriends(true);
       try {
         const [friendsRes, incomingRes, outgoingRes] = await Promise.all([
@@ -196,32 +249,122 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
           toast.error('Failed to load contacts', err.message);
         }
       } finally {
+        inFlightFriendsRef.current = false;
         if (!silent) setLoadingFriends(false);
       }
     },
     [demoMode, toast]
   );
 
-  const loadMessages = useCallback(
-    async (conversationId, silent = false) => {
+  const fetchInitialOrSyncMessages = useCallback(
+    async (conversationId, { forceRefresh = false, incrementalOnly = false } = {}) => {
       if (demoMode || !conversationId) return;
-      if (!silent) setLoadingMessages(true);
+
+      const cached = messageCacheRef.current.get(conversationId);
+
+      // Serve immediately from cache if already loaded and not forcing a refresh
+      if (cached && !forceRefresh && !incrementalOnly) {
+        setMessages(cached.messages);
+        setHasMoreMessages(cached.hasMore);
+        setLoadingMessages(false);
+        return;
+      }
+
+      if (incrementalOnly && cached?.latestCursor) {
+        try {
+          const res = await fetchConversationMessages(conversationId, {
+            after: cached.latestCursor,
+            limit: 100,
+          });
+          const missed = res.data?.messages || [];
+          if (missed.length > 0) {
+            const merged = mergeMessageList(cached.messages, missed, 'append');
+            const latestCursor =
+              res.data?.latestCursor || encodeClientCursor(merged[merged.length - 1]);
+
+            updateCacheForConversation(conversationId, {
+              ...cached,
+              messages: merged,
+              latestCursor,
+            });
+            if (activeConversationIdRef.current === conversationId) {
+              setMessages(merged);
+            }
+          }
+        } catch {
+          // Silent incremental sync failure; user can manually refresh if needed
+        }
+        return;
+      }
+
+      if (!forceRefresh) setLoadingMessages(true);
       try {
-        const res = await fetchConversationMessages(conversationId);
-        setMessages(res.data?.messages || []);
+        const res = await fetchConversationMessages(conversationId, { limit: PAGE_SIZE });
+        const rows = res.data?.messages || [];
+        const hasMore = Boolean(res.data?.hasMore);
+        const nextCursor = res.data?.nextCursor || null;
+        const latestCursor =
+          res.data?.latestCursor ||
+          (rows.length > 0 ? encodeClientCursor(rows[rows.length - 1]) : null);
+
+        updateCacheForConversation(conversationId, {
+          messages: rows,
+          hasMore,
+          nextCursor,
+          latestCursor,
+        });
+
+        if (activeConversationIdRef.current === conversationId) {
+          setMessages(rows);
+          setHasMoreMessages(hasMore);
+        }
         setConversations((prev) =>
           prev.map((c) => (c._id === conversationId ? { ...c, unreadCount: 0 } : c))
         );
       } catch (err) {
-        if (!silent) {
-          toast.error('Unable to load messages', err.message);
-        }
+        toast.error('Unable to load messages', err.message);
       } finally {
-        if (!silent) setLoadingMessages(false);
+        if (!forceRefresh) setLoadingMessages(false);
       }
     },
-    [demoMode, toast]
+    [demoMode, toast, updateCacheForConversation]
   );
+
+  const loadOlderMessages = useCallback(async () => {
+    const convId = activeConversationIdRef.current;
+    if (demoMode || !convId || loadingOlderMessages) return;
+
+    const cached = messageCacheRef.current.get(convId);
+    if (!cached?.hasMore || !cached.nextCursor) return;
+
+    setLoadingOlderMessages(true);
+    try {
+      const res = await fetchConversationMessages(convId, {
+        before: cached.nextCursor,
+        limit: PAGE_SIZE,
+      });
+      const olderRows = res.data?.messages || [];
+      const hasMore = Boolean(res.data?.hasMore);
+      const nextCursor = res.data?.nextCursor || null;
+
+      const merged = mergeMessageList(cached.messages, olderRows, 'prepend');
+      updateCacheForConversation(convId, {
+        ...cached,
+        messages: merged,
+        hasMore,
+        nextCursor,
+      });
+
+      if (activeConversationIdRef.current === convId) {
+        setMessages(merged);
+        setHasMoreMessages(hasMore);
+      }
+    } catch (err) {
+      toast.error('Could not load earlier messages', err.message);
+    } finally {
+      setLoadingOlderMessages(false);
+    }
+  }, [demoMode, loadingOlderMessages, toast, updateCacheForConversation]);
 
   useEffect(() => {
     if (!demoMode) {
@@ -232,30 +375,47 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
 
   useEffect(() => {
     if (!demoMode && activeConversationId) {
-      loadMessages(activeConversationId);
+      fetchInitialOrSyncMessages(activeConversationId);
     } else if (!activeConversationId) {
       setMessages([]);
+      setHasMoreMessages(false);
     }
-  }, [demoMode, activeConversationId, loadMessages]);
+  }, [demoMode, activeConversationId, fetchInitialOrSyncMessages]);
 
-  // Sync missed updates whenever socket reconnects after dropping
+  // Restore authorized rooms and run incremental gap-sync after reconnection
   useEffect(() => {
     if (demoMode) return;
-    if (connectionStatus === 'reconnecting' || connectionStatus === 'disconnected') {
+    if (
+      connectionStatus === 'reconnecting' ||
+      connectionStatus === 'disconnected' ||
+      connectionStatus === 'offline'
+    ) {
       wasDisconnectedRef.current = true;
       return;
     }
+
     if (connectionStatus === 'connected' && wasDisconnectedRef.current) {
       wasDisconnectedRef.current = false;
+
+      const cachedIds = Array.from(messageCacheRef.current.keys());
+      const idsToRestore = activeConversationIdRef.current
+        ? [...new Set([activeConversationIdRef.current, ...cachedIds])]
+        : cachedIds;
+
+      if (socket && idsToRestore.length > 0) {
+        socket.emit('conversations:restore', { conversationIds: idsToRestore });
+      }
+
       loadConversations(true);
-      loadFriendsAndRequests(true);
       if (activeConversationIdRef.current) {
-        loadMessages(activeConversationIdRef.current, true);
+        fetchInitialOrSyncMessages(activeConversationIdRef.current, {
+          incrementalOnly: true,
+        });
       }
     }
-  }, [demoMode, connectionStatus, loadConversations, loadFriendsAndRequests, loadMessages]);
+  }, [demoMode, socket, connectionStatus, loadConversations, fetchInitialOrSyncMessages]);
 
-  // Join and leave active Socket.IO conversation room (automatically re-joins on reconnect)
+  // Join and leave active Socket.IO conversation room
   useEffect(() => {
     if (demoMode || !socket || !isConnected || !activeConversationId) {
       return undefined;
@@ -268,7 +428,6 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
     };
   }, [demoMode, socket, isConnected, activeConversationId]);
 
-  // Mark active conversation read when user returns to browser tab
   useEffect(() => {
     if (demoMode || !socket || !isConnected || !activeConversationId) return undefined;
 
@@ -282,7 +441,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [demoMode, socket, isConnected, activeConversationId]);
 
-  // Real-time Socket.IO event subscriptions with full cleanup
+  // Real-time Socket.IO event listeners (preventing duplicate handlers)
   useEffect(() => {
     if (demoMode || !socket || !currentUser?._id) return undefined;
 
@@ -324,6 +483,18 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         clearTypingEntry(conversationId, senderId);
       }
 
+      // Keep per-conversation cache up to date even for background conversations
+      if (messageCacheRef.current.has(conversationId)) {
+        updateCacheForConversation(conversationId, (prev) => {
+          const nextMsgs = mergeUniqueMessage(prev.messages, message);
+          return {
+            ...prev,
+            messages: nextMsgs,
+            latestCursor: encodeClientCursor(nextMsgs[nextMsgs.length - 1]) || prev.latestCursor,
+          };
+        });
+      }
+
       if (conversationId === activeConversationIdRef.current) {
         setMessages((prev) => mergeUniqueMessage(prev, message));
         if (!isFromSelf) {
@@ -357,24 +528,63 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       });
     };
 
-    const handleMessageDelivered = ({ conversationId, recipientId, messageIds, deliveredAt }) => {
-      if (!conversationId || conversationId !== activeConversationIdRef.current) return;
+    const applyDeliveredReceipt = (msgList, recipientId, messageIds, deliveredAt) => {
       const targetSet = Array.isArray(messageIds) ? new Set(messageIds) : null;
+      return msgList.map((msg) => {
+        if (targetSet && !targetSet.has(msg._id)) return msg;
+        const existing = Array.isArray(msg.deliveredTo) ? msg.deliveredTo : [];
+        const already = existing.some(
+          (r) => (r.user?._id || r.user)?.toString() === recipientId
+        );
+        if (already) return msg;
+        return {
+          ...msg,
+          deliveredTo: [...existing, { user: recipientId, deliveredAt }],
+        };
+      });
+    };
 
-      setMessages((prev) =>
-        prev.map((msg) => {
-          if (targetSet && !targetSet.has(msg._id)) return msg;
-          const existing = Array.isArray(msg.deliveredTo) ? msg.deliveredTo : [];
-          const already = existing.some(
-            (r) => (r.user?._id || r.user)?.toString() === recipientId
-          );
-          if (already) return msg;
-          return {
-            ...msg,
-            deliveredTo: [...existing, { user: recipientId, deliveredAt }],
-          };
-        })
-      );
+    const handleMessageDelivered = ({ conversationId, recipientId, messageIds, deliveredAt }) => {
+      if (!conversationId) return;
+
+      if (messageCacheRef.current.has(conversationId)) {
+        updateCacheForConversation(conversationId, (prev) => ({
+          ...prev,
+          messages: applyDeliveredReceipt(prev.messages, recipientId, messageIds, deliveredAt),
+        }));
+      }
+
+      if (conversationId === activeConversationIdRef.current) {
+        setMessages((prev) =>
+          applyDeliveredReceipt(prev, recipientId, messageIds, deliveredAt)
+        );
+      }
+    };
+
+    const applyReadReceipt = (msgList, readerId, messageIds, readAt) => {
+      const targetSet =
+        Array.isArray(messageIds) && messageIds.length > 0 ? new Set(messageIds) : null;
+
+      return msgList.map((msg) => {
+        if (targetSet && !targetSet.has(msg._id)) return msg;
+        const senderId = (msg.sender?._id || msg.sender || '').toString();
+        if (senderId === readerId) return msg;
+
+        const prevRead = Array.isArray(msg.readBy) ? msg.readBy : [];
+        const prevDeliv = Array.isArray(msg.deliveredTo) ? msg.deliveredTo : [];
+        const hasRead = prevRead.some((r) => (r.user?._id || r.user)?.toString() === readerId);
+        const hasDeliv = prevDeliv.some((r) => (r.user?._id || r.user)?.toString() === readerId);
+
+        if (hasRead && hasDeliv) return msg;
+
+        return {
+          ...msg,
+          readBy: hasRead ? prevRead : [...prevRead, { user: readerId, readAt }],
+          deliveredTo: hasDeliv
+            ? prevDeliv
+            : [...prevDeliv, { user: readerId, deliveredAt: readAt }],
+        };
+      });
     };
 
     const handleMessageRead = ({ conversationId, readerId, messageIds, readAt }) => {
@@ -384,35 +594,18 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         );
       }
 
-      if (!conversationId || conversationId !== activeConversationIdRef.current) return;
-      const targetSet = Array.isArray(messageIds) && messageIds.length > 0 ? new Set(messageIds) : null;
+      if (!conversationId) return;
 
-      setMessages((prev) =>
-        prev.map((msg) => {
-          if (targetSet && !targetSet.has(msg._id)) return msg;
-          const senderId = (msg.sender?._id || msg.sender || '').toString();
-          if (senderId === readerId) return msg;
+      if (messageCacheRef.current.has(conversationId)) {
+        updateCacheForConversation(conversationId, (prev) => ({
+          ...prev,
+          messages: applyReadReceipt(prev.messages, readerId, messageIds, readAt),
+        }));
+      }
 
-          const prevRead = Array.isArray(msg.readBy) ? msg.readBy : [];
-          const prevDeliv = Array.isArray(msg.deliveredTo) ? msg.deliveredTo : [];
-          const hasRead = prevRead.some(
-            (r) => (r.user?._id || r.user)?.toString() === readerId
-          );
-          const hasDeliv = prevDeliv.some(
-            (r) => (r.user?._id || r.user)?.toString() === readerId
-          );
-
-          if (hasRead && hasDeliv) return msg;
-
-          return {
-            ...msg,
-            readBy: hasRead ? prevRead : [...prevRead, { user: readerId, readAt }],
-            deliveredTo: hasDeliv
-              ? prevDeliv
-              : [...prevDeliv, { user: readerId, deliveredAt: readAt }],
-          };
-        })
-      );
+      if (conversationId === activeConversationIdRef.current) {
+        setMessages((prev) => applyReadReceipt(prev, readerId, messageIds, readAt));
+      }
     };
 
     const handleTypingUpdate = ({ conversationId, userId, userName, isTyping }) => {
@@ -505,12 +698,14 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       expiryTimers.forEach((timer) => clearTimeout(timer));
       expiryTimers.clear();
     };
-  }, [demoMode, socket, currentUser?._id, loadFriendsAndRequests]);
+  }, [demoMode, socket, currentUser?._id, loadFriendsAndRequests, updateCacheForConversation]);
 
-  // Debounced user search
+  // Debounced user search with monotonic request guard
   const executeUserSearch = useCallback(
     async (rawQuery) => {
       const q = rawQuery.trim();
+      const seq = ++searchSeqRef.current;
+
       if (!q) {
         setUserSearchResults([]);
         setHasSearchedUsers(false);
@@ -520,6 +715,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       if (demoMode) {
         setSearchingUsers(true);
         setTimeout(() => {
+          if (seq !== searchSeqRef.current) return;
           const lower = q.toLowerCase();
           const matched = DEMO_DIRECTORY_USERS.filter(
             (u) =>
@@ -549,12 +745,17 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       setSearchingUsers(true);
       try {
         const res = await searchUsers(q);
+        if (seq !== searchSeqRef.current) return;
         setUserSearchResults(res.data?.users || []);
         setHasSearchedUsers(true);
       } catch (err) {
-        toast.error('User search failed', err.message);
+        if (seq === searchSeqRef.current) {
+          toast.error('User search failed', err.message);
+        }
       } finally {
-        setSearchingUsers(false);
+        if (seq === searchSeqRef.current) {
+          setSearchingUsers(false);
+        }
       }
     },
     [demoMode, demoState, toast]
@@ -579,84 +780,82 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
     return () => clearTimeout(handle);
   }, [activeTab, userSearchQuery, executeUserSearch]);
 
-  const handleSelectConversation = (conv) => {
-    setActiveConversationId(conv._id);
-    setMobileView('chat');
+  const handleSelectConversation = useCallback(
+    (conv) => {
+      setActiveConversationId(conv._id);
+      setMobileView('chat');
 
-    if (demoMode) {
-      setDemoState((prev) => ({
-        ...prev,
-        conversations: prev.conversations.map((c) =>
-          c._id === conv._id ? { ...c, unreadCount: 0 } : c
-        ),
-      }));
-      return;
-    }
+      if (demoMode) {
+        setDemoState((prev) => ({
+          ...prev,
+          conversations: prev.conversations.map((c) =>
+            c._id === conv._id ? { ...c, unreadCount: 0 } : c
+          ),
+        }));
+      }
+    },
+    [demoMode]
+  );
 
-    setConversations((prev) =>
-      prev.map((c) => (c._id === conv._id ? { ...c, unreadCount: 0 } : c))
-    );
-    if (socket && isConnected && conv.unreadCount > 0) {
-      socket.emit('message:read', { conversationId: conv._id });
-    }
-  };
+  const handleStartChat = useCallback(
+    async (person) => {
+      if (demoMode) {
+        const existing = demoState.conversations.find(
+          (c) => c.otherParticipant?._id === person._id
+        );
 
-  const handleStartChat = async (person) => {
-    if (demoMode) {
-      const existing = demoState.conversations.find(
-        (c) => c.otherParticipant?._id === person._id
-      );
+        if (existing) {
+          handleSelectConversation(existing);
+          setActiveTab('chats');
+          return;
+        }
 
-      if (existing) {
-        handleSelectConversation(existing);
+        const newConv = {
+          _id: `demo-conv-${person._id}`,
+          type: 'direct',
+          participants: [demoState.user, person],
+          otherParticipant: person,
+          lastMessage: null,
+          lastMessageAt: new Date().toISOString(),
+          unreadCount: 0,
+        };
+
+        setDemoState((prev) => ({
+          ...prev,
+          conversations: [newConv, ...prev.conversations],
+          messagesByConversation: {
+            ...prev.messagesByConversation,
+            [newConv._id]: [],
+          },
+        }));
+        setActiveConversationId(newConv._id);
         setActiveTab('chats');
+        setMobileView('chat');
+        toast.info(`Opened chat with ${person.name}`);
         return;
       }
 
-      const newConv = {
-        _id: `demo-conv-${person._id}`,
-        type: 'direct',
-        participants: [demoState.user, person],
-        otherParticipant: person,
-        lastMessage: null,
-        lastMessageAt: new Date().toISOString(),
-        unreadCount: 0,
-      };
-
-      setDemoState((prev) => ({
-        ...prev,
-        conversations: [newConv, ...prev.conversations],
-        messagesByConversation: {
-          ...prev.messagesByConversation,
-          [newConv._id]: [],
-        },
-      }));
-      setActiveConversationId(newConv._id);
-      setActiveTab('chats');
-      setMobileView('chat');
-      toast.info(`Opened chat with ${person.name}`);
-      return;
-    }
-
-    setBusyKey(`chat-${person._id}`);
-    try {
-      const res = await openDirectConversation(person._id);
-      const conv = res.data?.conversation;
-      if (conv) {
-        setConversations((prev) => {
-          const exists = prev.some((c) => c._id === conv._id);
-          return exists ? prev : [conv, ...prev];
-        });
-        setActiveConversationId(conv._id);
-        setActiveTab('chats');
-        setMobileView('chat');
+      setBusyKey(`chat-${person._id}`);
+      try {
+        const res = await openDirectConversation(person._id);
+        const conv = res.data?.conversation;
+        if (conv) {
+          setConversations((prev) => {
+            const exists = prev.some((c) => c._id === conv._id);
+            return exists ? prev : [conv, ...prev];
+          });
+          setActiveConversationId(conv._id);
+          setActiveTab('chats');
+          setMobileView('chat');
+        }
+      } catch (err) {
+        toast.error('Could not open chat', err.message);
+      } finally {
+        setBusyKey('');
       }
-    } catch (err) {
-      toast.error('Could not open chat', err.message);
-    } finally {
-      setBusyKey('');
-    }
-  };
+    },
+    [demoMode, demoState, handleSelectConversation, toast]
+  );
 
   const handleTypingChange = useCallback(
     (isTyping) => {
@@ -668,305 +867,560 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
     [demoMode, socket, isConnected, activeConversationId]
   );
 
-  const handleSendMessage = async (content, replyToId) => {
-    if (!activeConversation) return false;
+  const handleSendMessage = useCallback(
+    async (content, replyToId) => {
+      const targetConv = activeConversation;
+      if (!targetConv) return false;
 
-    if (demoMode) {
-      const targetConvId = activeConversation._id;
-      const peer = activeConversation.otherParticipant;
-      const existingList = demoState.messagesByConversation[targetConvId] || [];
-      const replyObj = replyToId
-        ? existingList.find((m) => m._id === replyToId) || null
-        : null;
+      if (demoMode) {
+        const targetConvId = targetConv._id;
+        const peer = targetConv.otherParticipant;
+        const existingList = demoState.messagesByConversation[targetConvId] || [];
+        const replyObj = replyToId
+          ? existingList.find((m) => m._id === replyToId) || null
+          : null;
 
-      const newMsg = {
-        _id: `demo-msg-${Date.now()}`,
-        conversation: targetConvId,
-        sender: demoState.user,
-        content,
-        replyTo: replyObj,
-        createdAt: new Date().toISOString(),
-        deliveredTo: peer ? [{ user: peer._id }] : [],
-        readBy: peer ? [{ user: peer._id }] : [],
-      };
-
-      setDemoState((prev) => {
-        const updatedMsgs = [...(prev.messagesByConversation[targetConvId] || []), newMsg];
-        const updatedConvs = prev.conversations
-          .map((c) =>
-            c._id === targetConvId
-              ? { ...c, lastMessage: newMsg, lastMessageAt: newMsg.createdAt }
-              : c
-          )
-          .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
-
-        return {
-          ...prev,
-          conversations: updatedConvs,
-          messagesByConversation: {
-            ...prev.messagesByConversation,
-            [targetConvId]: updatedMsgs,
-          },
+        const newMsg = {
+          _id: `demo-msg-${Date.now()}`,
+          conversation: targetConvId,
+          sender: demoState.user,
+          content,
+          replyTo: replyObj,
+          createdAt: new Date().toISOString(),
+          deliveredTo: peer ? [{ user: peer._id }] : [],
+          readBy: peer ? [{ user: peer._id }] : [],
         };
-      });
 
-      if (peer) {
-        setTimeout(() => {
-          const replyText = content.includes('?')
-            ? 'Great question! Let me check and get back to you right away 👍'
-            : `Got it — thanks for the ping, ${demoState.user.name.split(' ')[0]}! 🩵`;
-
-          const peerReply = {
-            _id: `demo-msg-reply-${Date.now()}`,
-            conversation: targetConvId,
-            sender: peer,
-            content: replyText,
-            createdAt: new Date().toISOString(),
-            readBy: [{ user: demoState.user._id }],
-          };
-
-          setDemoState((prev) => {
-            const updatedMsgs = [
-              ...(prev.messagesByConversation[targetConvId] || []),
-              peerReply,
-            ];
-            const updatedConvs = prev.conversations
-              .map((c) =>
-                c._id === targetConvId
-                  ? { ...c, lastMessage: peerReply, lastMessageAt: peerReply.createdAt }
-                  : c
-              )
-              .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
-
-            return {
-              ...prev,
-              conversations: updatedConvs,
-              messagesByConversation: {
-                ...prev.messagesByConversation,
-                [targetConvId]: updatedMsgs,
-              },
-            };
-          });
-        }, 900);
-      }
-
-      return true;
-    }
-
-    const clientMessageId = createClientMessageId();
-    const tempId = `temp-${clientMessageId}`;
-    const replyMessage = replyToId
-      ? messages.find((m) => m._id === replyToId) || null
-      : null;
-
-    const optimisticMsg = {
-      _id: tempId,
-      clientMessageId,
-      conversation: activeConversation._id,
-      sender: currentUser,
-      content,
-      replyTo: replyMessage,
-      createdAt: new Date().toISOString(),
-      deliveredTo: [],
-      readBy: [],
-      pending: true,
-    };
-
-    setMessages((prev) => mergeUniqueMessage(prev, optimisticMsg));
-    setSendingMessage(true);
-
-    try {
-      let saved = null;
-
-      if (isConnected) {
-        const ackRes = await emitWithAck('message:send', {
-          conversationId: activeConversation._id,
-          content,
-          clientMessageId,
-          ...(replyToId ? { replyTo: replyToId } : {}),
-        });
-        saved = ackRes?.message || null;
-      } else {
-        const res = await sendConversationMessage(activeConversation._id, {
-          content,
-          clientMessageId,
-          ...(replyToId ? { replyTo: replyToId } : {}),
-        });
-        saved = res.data?.message || null;
-      }
-
-      if (saved) {
-        setMessages((prev) => mergeUniqueMessage(prev, saved));
-        setConversations((prev) =>
-          prev
+        setDemoState((prev) => {
+          const updatedMsgs = [...(prev.messagesByConversation[targetConvId] || []), newMsg];
+          const updatedConvs = prev.conversations
             .map((c) =>
-              c._id === activeConversation._id
-                ? {
-                    ...c,
-                    lastMessage: saved,
-                    lastMessageAt: saved.createdAt,
-                    unreadCount: 0,
-                  }
+              c._id === targetConvId
+                ? { ...c, lastMessage: newMsg, lastMessageAt: newMsg.createdAt }
                 : c
             )
-            .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt))
-        );
-      }
-      return true;
-    } catch (err) {
-      setMessages((prev) => prev.filter((m) => m._id !== tempId));
-      toast.error('Failed to send message', err.message);
-      return false;
-    } finally {
-      setSendingMessage(false);
-    }
-  };
+            .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
 
-  const runFriendMutation = async (key, fn, successTitle) => {
-    setBusyKey(key);
-    try {
-      await fn();
-      await loadFriendsAndRequests(true);
-      if (activeTab === 'discover' && userSearchQuery.trim()) {
-        await executeUserSearch(userSearchQuery);
-      }
-      toast.success(successTitle);
-    } catch (err) {
-      toast.error('Action failed', err.message);
-    } finally {
-      setBusyKey('');
-    }
-  };
+          return {
+            ...prev,
+            conversations: updatedConvs,
+            messagesByConversation: {
+              ...prev.messagesByConversation,
+              [targetConvId]: updatedMsgs,
+            },
+          };
+        });
 
-  const handleSendRequest = (userId, name) => {
-    if (demoMode) {
-      const target = DEMO_DIRECTORY_USERS.find((u) => u._id === userId);
-      if (!target) return;
-      const newReq = {
-        _id: `demo-req-out-${Date.now()}`,
-        sender: demoState.user,
-        receiver: target,
-        status: 'pending',
+        if (peer) {
+          setTimeout(() => {
+            const replyText = content.includes('?')
+              ? 'Great question! Let me check and get back to you right away 👍'
+              : `Got it — thanks for the ping, ${demoState.user.name.split(' ')[0]}! 🩵`;
+
+            const peerReply = {
+              _id: `demo-msg-reply-${Date.now()}`,
+              conversation: targetConvId,
+              sender: peer,
+              content: replyText,
+              createdAt: new Date().toISOString(),
+              readBy: [{ user: demoState.user._id }],
+            };
+
+            setDemoState((prev) => {
+              const updatedMsgs = [
+                ...(prev.messagesByConversation[targetConvId] || []),
+                peerReply,
+              ];
+              const updatedConvs = prev.conversations
+                .map((c) =>
+                  c._id === targetConvId
+                    ? { ...c, lastMessage: peerReply, lastMessageAt: peerReply.createdAt }
+                    : c
+                )
+                .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
+
+              return {
+                ...prev,
+                conversations: updatedConvs,
+                messagesByConversation: {
+                  ...prev.messagesByConversation,
+                  [targetConvId]: updatedMsgs,
+                },
+              };
+            });
+          }, 900);
+        }
+
+        return true;
+      }
+
+      const clientMessageId = createClientMessageId();
+      const tempId = `temp-${clientMessageId}`;
+      const replyMessage = replyToId
+        ? messages.find((m) => m._id === replyToId) || null
+        : null;
+
+      const optimisticMsg = {
+        _id: tempId,
+        clientMessageId,
+        conversation: targetConv._id,
+        sender: currentUser,
+        content,
+        replyTo: replyMessage,
         createdAt: new Date().toISOString(),
+        deliveredTo: [],
+        readBy: [],
+        pending: true,
       };
-      setDemoState((prev) => ({
-        ...prev,
-        outgoingRequests: [newReq, ...prev.outgoingRequests],
-      }));
-      setUserSearchResults((prev) =>
-        prev.map((u) =>
-          u._id === userId
-            ? { ...u, relationship: { status: 'outgoing_pending', requestId: newReq._id } }
-            : u
-        )
+
+      setMessages((prev) => mergeUniqueMessage(prev, optimisticMsg));
+      setSendingMessage(true);
+
+      try {
+        let saved = null;
+
+        if (isConnected) {
+          const ackRes = await emitWithAck('message:send', {
+            conversationId: targetConv._id,
+            content,
+            clientMessageId,
+            ...(replyToId ? { replyTo: replyToId } : {}),
+          });
+          saved = ackRes?.message || null;
+        } else {
+          const res = await sendConversationMessage(targetConv._id, {
+            content,
+            clientMessageId,
+            ...(replyToId ? { replyTo: replyToId } : {}),
+          });
+          saved = res.data?.message || null;
+        }
+
+        if (saved) {
+          setMessages((prev) => mergeUniqueMessage(prev, saved));
+          updateCacheForConversation(targetConv._id, (prev) => {
+            const nextMsgs = mergeUniqueMessage(prev.messages, saved);
+            return {
+              ...prev,
+              messages: nextMsgs,
+              latestCursor: encodeClientCursor(saved) || prev.latestCursor,
+            };
+          });
+          setConversations((prev) =>
+            prev
+              .map((c) =>
+                c._id === targetConv._id
+                  ? {
+                      ...c,
+                      lastMessage: saved,
+                      lastMessageAt: saved.createdAt,
+                      unreadCount: 0,
+                    }
+                  : c
+              )
+              .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt))
+          );
+        }
+        return true;
+      } catch (err) {
+        setMessages((prev) => prev.filter((m) => m._id !== tempId));
+        toast.error('Failed to send message', err.message);
+        return false;
+      } finally {
+        setSendingMessage(false);
+      }
+    },
+    [
+      activeConversation,
+      demoMode,
+      demoState,
+      messages,
+      currentUser,
+      isConnected,
+      emitWithAck,
+      updateCacheForConversation,
+      toast,
+    ]
+  );
+
+  const handleSendMedia = useCallback(
+    async ({
+      file,
+      mediaKind,
+      previewUrl,
+      content = '',
+      replyToId,
+      retryTempId = null,
+    }) => {
+      const targetConv = activeConversation;
+      if (!targetConv || !file) return false;
+
+      if (demoMode) {
+        const clientMessageId = createClientMessageId();
+        const tempId = `temp-${clientMessageId}`;
+        const peer = targetConv.otherParticipant;
+        const existingList = demoState.messagesByConversation[targetConv._id] || [];
+        const replyObj = replyToId
+          ? existingList.find((m) => m._id === replyToId) || null
+          : null;
+
+        const newMsg = {
+          _id: tempId,
+          conversation: targetConv._id,
+          sender: demoState.user,
+          content,
+          messageType: mediaKind,
+          attachments: [
+            {
+              mediaId: tempId,
+              url: previewUrl,
+              mediaKind,
+              mimeType: file.type,
+              fileName: file.name,
+              sizeBytes: file.size,
+            },
+          ],
+          replyTo: replyObj,
+          createdAt: new Date().toISOString(),
+          deliveredTo: peer ? [{ user: peer._id }] : [],
+          readBy: peer ? [{ user: peer._id }] : [],
+        };
+
+        setDemoState((prev) => {
+          const updatedMsgs = [...(prev.messagesByConversation[targetConv._id] || []), newMsg];
+          const updatedConvs = prev.conversations
+            .map((c) =>
+              c._id === targetConv._id
+                ? { ...c, lastMessage: newMsg, lastMessageAt: newMsg.createdAt }
+                : c
+            )
+            .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
+
+          return {
+            ...prev,
+            conversations: updatedConvs,
+            messagesByConversation: {
+              ...prev.messagesByConversation,
+              [targetConv._id]: updatedMsgs,
+            },
+          };
+        });
+
+        toast.success('Demo media sent', `${file.name} added to demo thread.`);
+        return true;
+      }
+
+      const clientMessageId = createClientMessageId();
+      const tempId = retryTempId || `temp-${clientMessageId}`;
+      const replyMessage = replyToId
+        ? messages.find((m) => m._id === replyToId) || null
+        : null;
+
+      const optimisticMsg = {
+        _id: tempId,
+        clientMessageId,
+        conversation: targetConv._id,
+        sender: currentUser,
+        content,
+        messageType: mediaKind,
+        attachments: [
+          {
+            mediaId: tempId,
+            url: previewUrl,
+            mediaKind,
+            mimeType: file.type,
+            fileName: file.name,
+            sizeBytes: file.size,
+          },
+        ],
+        replyTo: replyMessage,
+        createdAt: new Date().toISOString(),
+        deliveredTo: [],
+        readBy: [],
+        pending: true,
+        uploadProgress: 0,
+        uploadError: null,
+      };
+
+      setMessages((prev) => mergeUniqueMessage(prev, optimisticMsg));
+      failedMediaRef.current.set(tempId, {
+        file,
+        mediaKind,
+        previewUrl,
+        content,
+        replyToId,
+        conversationId: targetConv._id,
+      });
+
+      try {
+        const res = await uploadConversationMedia(targetConv._id, {
+          file,
+          content,
+          replyTo: replyToId,
+          clientMessageId,
+          onUploadProgress: (percent) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m._id === tempId ? { ...m, uploadProgress: percent } : m
+              )
+            );
+          },
+        });
+
+        const saved = res.data?.message;
+        failedMediaRef.current.delete(tempId);
+        if (previewUrl) {
+          URL.revokeObjectURL(previewUrl);
+        }
+
+        if (saved) {
+          setMessages((prev) => mergeUniqueMessage(prev, saved));
+          updateCacheForConversation(targetConv._id, (prev) => {
+            const nextMsgs = mergeUniqueMessage(prev.messages, saved);
+            return {
+              ...prev,
+              messages: nextMsgs,
+              latestCursor: encodeClientCursor(saved) || prev.latestCursor,
+            };
+          });
+          setConversations((prev) =>
+            prev
+              .map((c) =>
+                c._id === targetConv._id
+                  ? {
+                      ...c,
+                      lastMessage: saved,
+                      lastMessageAt: saved.createdAt,
+                      unreadCount: 0,
+                    }
+                  : c
+              )
+              .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt))
+          );
+        }
+        return true;
+      } catch (err) {
+        const errorMessage = err?.message || 'Media upload failed. Please retry.';
+        setMessages((prev) =>
+          prev.map((m) =>
+            m._id === tempId
+              ? { ...m, pending: false, uploadProgress: undefined, uploadError: errorMessage }
+              : m
+          )
+        );
+        toast.error('Upload failed', errorMessage);
+        return false;
+      }
+    },
+    [
+      activeConversation,
+      demoMode,
+      demoState,
+      messages,
+      currentUser,
+      updateCacheForConversation,
+      toast,
+    ]
+  );
+
+  const handleRetryMediaUpload = useCallback(
+    async (failedMessage) => {
+      const entry = failedMediaRef.current.get(failedMessage._id);
+      if (!entry) {
+        toast.error('Cannot retry upload', 'Original file is no longer available.');
+        return;
+      }
+
+      await handleSendMedia({
+        ...entry,
+        retryTempId: failedMessage._id,
+      });
+    },
+    [handleSendMedia, toast]
+  );
+
+  const handleDismissFailedMessage = useCallback((messageId) => {
+    const entry = failedMediaRef.current.get(messageId);
+    if (entry?.previewUrl) {
+      URL.revokeObjectURL(entry.previewUrl);
+    }
+    failedMediaRef.current.delete(messageId);
+    setMessages((prev) => prev.filter((m) => m._id !== messageId));
+  }, []);
+
+  const handleMediaError = useCallback(
+    (title, description) => {
+      toast.error(title, description);
+    },
+    [toast]
+  );
+
+  const runFriendMutation = useCallback(
+    async (key, fn, successTitle) => {
+      setBusyKey(key);
+      try {
+        await fn();
+        await loadFriendsAndRequests(true);
+        if (activeTab === 'discover' && userSearchQuery.trim()) {
+          await executeUserSearch(userSearchQuery);
+        }
+        toast.success(successTitle);
+      } catch (err) {
+        toast.error('Action failed', err.message);
+      } finally {
+        setBusyKey('');
+      }
+    },
+    [activeTab, userSearchQuery, loadFriendsAndRequests, executeUserSearch, toast]
+  );
+
+  const handleSendRequest = useCallback(
+    (userId, name) => {
+      if (demoMode) {
+        const target = DEMO_DIRECTORY_USERS.find((u) => u._id === userId);
+        if (!target) return;
+        const newReq = {
+          _id: `demo-req-out-${Date.now()}`,
+          sender: demoState.user,
+          receiver: target,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        };
+        setDemoState((prev) => ({
+          ...prev,
+          outgoingRequests: [newReq, ...prev.outgoingRequests],
+        }));
+        setUserSearchResults((prev) =>
+          prev.map((u) =>
+            u._id === userId
+              ? { ...u, relationship: { status: 'outgoing_pending', requestId: newReq._id } }
+              : u
+          )
+        );
+        toast.success('Friend request sent', `Invitation sent to ${name}`);
+        return;
+      }
+
+      runFriendMutation(
+        `send-${userId}`,
+        () => sendFriendRequest(userId),
+        `Friend request sent to ${name}`
       );
-      toast.success('Friend request sent', `Invitation sent to ${name}`);
-      return;
-    }
+    },
+    [demoMode, demoState, runFriendMutation, toast]
+  );
 
-    runFriendMutation(
-      `send-${userId}`,
-      () => sendFriendRequest(userId),
-      `Friend request sent to ${name}`
-    );
-  };
+  const handleAcceptRequest = useCallback(
+    (requestId) => {
+      if (demoMode) {
+        const req = demoState.incomingRequests.find((r) => r._id === requestId);
+        if (!req) return;
+        setDemoState((prev) => ({
+          ...prev,
+          incomingRequests: prev.incomingRequests.filter((r) => r._id !== requestId),
+          friends: [req.sender, ...prev.friends],
+        }));
+        toast.success('Friend request accepted', `${req.sender.name} is now your friend.`);
+        return;
+      }
 
-  const handleAcceptRequest = (requestId) => {
-    if (demoMode) {
-      const req = demoState.incomingRequests.find((r) => r._id === requestId);
-      if (!req) return;
-      setDemoState((prev) => ({
-        ...prev,
-        incomingRequests: prev.incomingRequests.filter((r) => r._id !== requestId),
-        friends: [req.sender, ...prev.friends],
-      }));
-      toast.success('Friend request accepted', `${req.sender.name} is now your friend.`);
-      return;
-    }
-
-    runFriendMutation(
-      `accept-${requestId}`,
-      () => acceptFriendRequest(requestId),
-      'Friend request accepted'
-    );
-  };
-
-  const handleRejectRequest = (requestId) => {
-    if (demoMode) {
-      setDemoState((prev) => ({
-        ...prev,
-        incomingRequests: prev.incomingRequests.filter((r) => r._id !== requestId),
-      }));
-      toast.info('Friend request declined');
-      return;
-    }
-
-    runFriendMutation(
-      `reject-${requestId}`,
-      () => rejectFriendRequest(requestId),
-      'Friend request declined'
-    );
-  };
-
-  const handleCancelRequest = (requestId) => {
-    if (demoMode) {
-      setDemoState((prev) => ({
-        ...prev,
-        outgoingRequests: prev.outgoingRequests.filter((r) => r._id !== requestId),
-      }));
-      setUserSearchResults((prev) =>
-        prev.map((u) =>
-          u.relationship?.requestId === requestId
-            ? { ...u, relationship: { status: 'none', requestId: null } }
-            : u
-        )
+      runFriendMutation(
+        `accept-${requestId}`,
+        () => acceptFriendRequest(requestId),
+        'Friend request accepted'
       );
-      toast.info('Friend request cancelled');
-      return;
-    }
+    },
+    [demoMode, demoState, runFriendMutation, toast]
+  );
 
-    runFriendMutation(
-      `cancel-${requestId}`,
-      () => cancelFriendRequest(requestId),
-      'Friend request cancelled'
-    );
-  };
+  const handleRejectRequest = useCallback(
+    (requestId) => {
+      if (demoMode) {
+        setDemoState((prev) => ({
+          ...prev,
+          incomingRequests: prev.incomingRequests.filter((r) => r._id !== requestId),
+        }));
+        toast.info('Friend request declined');
+        return;
+      }
 
-  const handleRemoveFriend = (friend) => {
-    if (demoMode) {
-      setDemoState((prev) => ({
-        ...prev,
-        friends: prev.friends.filter((f) => f._id !== friend._id),
-      }));
-      toast.info(`Removed ${friend.name} from friends`);
-      return;
-    }
+      runFriendMutation(
+        `reject-${requestId}`,
+        () => rejectFriendRequest(requestId),
+        'Friend request declined'
+      );
+    },
+    [demoMode, runFriendMutation, toast]
+  );
 
-    runFriendMutation(
-      `remove-${friend._id}`,
-      () => removeFriend(friend._id),
-      `Removed ${friend.name} from friends`
-    );
-  };
+  const handleCancelRequest = useCallback(
+    (requestId) => {
+      if (demoMode) {
+        setDemoState((prev) => ({
+          ...prev,
+          outgoingRequests: prev.outgoingRequests.filter((r) => r._id !== requestId),
+        }));
+        setUserSearchResults((prev) =>
+          prev.map((u) =>
+            u.relationship?.requestId === requestId
+              ? { ...u, relationship: { status: 'none', requestId: null } }
+              : u
+          )
+        );
+        toast.info('Friend request cancelled');
+        return;
+      }
 
-  const handleSaveProfile = async (payload) => {
-    if (demoMode) {
-      setDemoState((prev) => ({
-        ...prev,
-        user: { ...prev.user, ...payload },
-      }));
-      toast.success('Profile updated', 'Your demo profile changes are live.');
-      return;
-    }
+      runFriendMutation(
+        `cancel-${requestId}`,
+        () => cancelFriendRequest(requestId),
+        'Friend request cancelled'
+      );
+    },
+    [demoMode, runFriendMutation, toast]
+  );
 
-    const res = await updateMyProfile(payload);
-    if (res.data?.user) {
-      setAuthUser(res.data.user);
-    }
-    toast.success('Profile updated successfully');
-  };
+  const handleRemoveFriend = useCallback(
+    (friend) => {
+      if (demoMode) {
+        setDemoState((prev) => ({
+          ...prev,
+          friends: prev.friends.filter((f) => f._id !== friend._id),
+        }));
+        toast.info(`Removed ${friend.name} from friends`);
+        return;
+      }
 
-  const handleLogout = async () => {
+      runFriendMutation(
+        `remove-${friend._id}`,
+        () => removeFriend(friend._id),
+        `Removed ${friend.name} from friends`
+      );
+    },
+    [demoMode, runFriendMutation, toast]
+  );
+
+  const handleSaveProfile = useCallback(
+    async (payload) => {
+      if (demoMode) {
+        setDemoState((prev) => ({
+          ...prev,
+          user: { ...prev.user, ...payload },
+        }));
+        toast.success('Profile updated', 'Your demo profile changes are live.');
+        return;
+      }
+
+      const res = await updateMyProfile(payload);
+      if (res.data?.user) {
+        setAuthUser(res.data.user);
+      }
+      toast.success('Profile updated successfully');
+    },
+    [demoMode, setAuthUser, toast]
+  );
+
+  const handleLogout = useCallback(async () => {
     if (demoMode) {
       toast.info('Exited demo workspace');
       navigate('/login');
@@ -976,11 +1430,35 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
     await logout();
     toast.info('Signed out of PingSpace');
     navigate('/login');
-  };
+  }, [demoMode, logout, navigate, toast]);
 
-  const activeTypingUsers = activeConversationId
-    ? typingByConversation[activeConversationId] || []
-    : [];
+  const handleOpenProfile = useCallback(() => setProfileModalOpen(true), []);
+  const handleCloseProfile = useCallback(() => setProfileModalOpen(false), []);
+  const handleBackToSidebar = useCallback(() => setMobileView('sidebar'), []);
+  const handleOpenFriends = useCallback(() => {
+    setActiveTab('friends');
+    setMobileView('sidebar');
+  }, []);
+  const handleOpenDiscover = useCallback(() => {
+    setActiveTab('discover');
+    setMobileView('sidebar');
+  }, []);
+  const handleUserSearchSubmit = useCallback(
+    () => executeUserSearch(userSearchQuery),
+    [executeUserSearch, userSearchQuery]
+  );
+  const handleRefreshMessages = useCallback(() => {
+    if (demoMode) {
+      toast.info('Demo messages are up to date');
+      return;
+    }
+    fetchInitialOrSyncMessages(activeConversationId, { forceRefresh: true });
+  }, [demoMode, activeConversationId, fetchInitialOrSyncMessages, toast]);
+
+  const activeTypingUsers = useMemo(
+    () => (activeConversationId ? typingByConversation[activeConversationId] || [] : []),
+    [activeConversationId, typingByConversation]
+  );
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[#EFF6FF] text-slate-900">
@@ -995,7 +1473,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
           connectionStatus={connectionStatus}
           activeTab={activeTab}
           onTabChange={setActiveTab}
-          onOpenProfile={() => setProfileModalOpen(true)}
+          onOpenProfile={handleOpenProfile}
           onLogout={handleLogout}
           conversations={displayedConversations}
           loadingConversations={loadingConversations}
@@ -1017,7 +1495,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
           onLocalFilterChange={setLocalFilter}
           userSearchQuery={userSearchQuery}
           onUserSearchQueryChange={setUserSearchQuery}
-          onUserSearchSubmit={() => executeUserSearch(userSearchQuery)}
+          onUserSearchSubmit={handleUserSearchSubmit}
           userSearchResults={userSearchResults}
           searchingUsers={searchingUsers}
           hasSearchedUsers={hasSearchedUsers}
@@ -1034,36 +1512,33 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
           conversation={activeConversation}
           messages={displayedMessages}
           loadingMessages={loadingMessages}
+          hasMoreMessages={!demoMode && hasMoreMessages}
+          loadingOlderMessages={loadingOlderMessages}
           sendingMessage={sendingMessage}
           isDemo={demoMode}
           connectionStatus={connectionStatus}
           typingUsers={activeTypingUsers}
           onTypingChange={handleTypingChange}
-          onBack={() => setMobileView('sidebar')}
-          onRefreshMessages={() =>
-            demoMode
-              ? toast.info('Demo messages are up to date')
-              : loadMessages(activeConversationId)
-          }
+          onBack={handleBackToSidebar}
+          onRefreshMessages={handleRefreshMessages}
+          onLoadOlderMessages={loadOlderMessages}
           onSendMessage={handleSendMessage}
+          onSendMedia={handleSendMedia}
+          onRetryMediaUpload={handleRetryMediaUpload}
+          onDismissFailedMessage={handleDismissFailedMessage}
+          onMediaError={handleMediaError}
           conversationsCount={displayedConversations.length}
           friendsCount={displayedFriends.length}
           incomingCount={displayedIncoming.length}
-          onOpenFriends={() => {
-            setActiveTab('friends');
-            setMobileView('sidebar');
-          }}
-          onOpenDiscover={() => {
-            setActiveTab('discover');
-            setMobileView('sidebar');
-          }}
+          onOpenFriends={handleOpenFriends}
+          onOpenDiscover={handleOpenDiscover}
         />
       </div>
 
       <ProfileModal
         open={profileModalOpen}
         user={currentUser}
-        onClose={() => setProfileModalOpen(false)}
+        onClose={handleCloseProfile}
         onSave={handleSaveProfile}
       />
     </div>
