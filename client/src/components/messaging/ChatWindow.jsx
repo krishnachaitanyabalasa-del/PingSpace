@@ -15,6 +15,7 @@ import {
   Loader2,
   Mail,
   MessageCircle,
+  Plus,
   Radio,
   RefreshCw,
   Sparkles,
@@ -52,13 +53,21 @@ const ChatWindow = memo(
     onRetryMediaUpload,
     onDismissFailedMessage,
     onMediaError,
+    tabDraft = '',
+    onTabDraftChange,
+    tabReplyTo = null,
+    onTabReplyToChange,
+    tabStagedMedia = null,
+    onTabStagedMediaChange,
+    savedScrollState = null,
+    onSaveScrollState,
+    onOpenNewTab,
     conversationsCount,
     friendsCount,
     incomingCount,
     onOpenFriends,
     onOpenDiscover,
   }) => {
-    const [replyTo, setReplyTo] = useState(null);
     const [showInfoDrawer, setShowInfoDrawer] = useState(false);
     const [showScrollBottom, setShowScrollBottom] = useState(false);
     const [focusSignal, setFocusSignal] = useState(0);
@@ -66,19 +75,22 @@ const ChatWindow = memo(
     const scrollContainerRef = useRef(null);
     const messagesEndRef = useRef(null);
     const prevScrollHeightRef = useRef(null);
-    const prevConversationIdRef = useRef(null);
+    const pendingScrollRestoreRef = useRef(null);
     const prevTailMessageIdRef = useRef(null);
+    const isAtBottomRef = useRef(true);
 
     const peer = conversation?.otherParticipant;
     const peerName = peer?.name || conversation?.name || 'Direct Chat';
     const isPeerTyping = typingUsers.length > 0;
 
     useEffect(() => {
-      setReplyTo(null);
       setShowInfoDrawer(false);
       setShowScrollBottom(false);
       prevScrollHeightRef.current = null;
-    }, [conversation?._id]);
+      prevTailMessageIdRef.current = null;
+      pendingScrollRestoreRef.current = conversation?._id || null;
+      isAtBottomRef.current = savedScrollState ? savedScrollState.isAtBottom : true;
+    }, [conversation?._id, savedScrollState]);
 
     const handleTriggerLoadOlder = useCallback(() => {
       if (!hasMoreMessages || loadingOlderMessages || !onLoadOlderMessages) return;
@@ -101,25 +113,59 @@ const ChatWindow = memo(
       }
     }, [messages, loadingOlderMessages]);
 
-    // Smooth-scroll to bottom only when opening a conversation or receiving/sending at tail
-    useEffect(() => {
-      if (loadingMessages) return;
-      const convId = conversation?._id || null;
-      const tailId = messages.length > 0 ? messages[messages.length - 1]._id : null;
+    // Restore exact per-tab scroll position on switch, or scroll to bottom if pinned/new
+    useLayoutEffect(() => {
+      if (loadingMessages || !conversation?._id) return;
+      const container = scrollContainerRef.current;
+      if (!container) return;
 
-      const switchedConversation = convId !== prevConversationIdRef.current;
+      const convId = conversation._id;
+      const tailMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+      const tailId = tailMessage?._id || null;
+
+      if (pendingScrollRestoreRef.current === convId) {
+        pendingScrollRestoreRef.current = null;
+        prevTailMessageIdRef.current = tailId;
+
+        if (savedScrollState && !savedScrollState.isAtBottom) {
+          container.scrollTop = savedScrollState.scrollTop;
+          const dist = container.scrollHeight - container.scrollTop - container.clientHeight;
+          setShowScrollBottom(dist > 160);
+          isAtBottomRef.current = false;
+        } else {
+          container.scrollTop = container.scrollHeight;
+          setShowScrollBottom(false);
+          isAtBottomRef.current = true;
+        }
+        return;
+      }
+
       const tailChanged = tailId !== prevTailMessageIdRef.current;
-
-      prevConversationIdRef.current = convId;
       prevTailMessageIdRef.current = tailId;
 
-      if ((switchedConversation || tailChanged || isPeerTyping) && messagesEndRef.current) {
+      const sentByCurrentUser =
+        tailMessage &&
+        (tailMessage.sender?._id || tailMessage.sender || '').toString() ===
+          currentUser?._id?.toString();
+
+      if (
+        ((tailChanged && (isAtBottomRef.current || sentByCurrentUser)) ||
+          (isPeerTyping && isAtBottomRef.current)) &&
+        messagesEndRef.current
+      ) {
         messagesEndRef.current.scrollIntoView({
-          behavior: switchedConversation ? 'auto' : 'smooth',
+          behavior: 'smooth',
           block: 'end',
         });
       }
-    }, [conversation?._id, messages, isPeerTyping, loadingMessages]);
+    }, [
+      conversation?._id,
+      messages,
+      isPeerTyping,
+      loadingMessages,
+      savedScrollState,
+      currentUser?._id,
+    ]);
 
     const handleScroll = useCallback(() => {
       const container = scrollContainerRef.current;
@@ -127,25 +173,46 @@ const ChatWindow = memo(
 
       const distanceFromBottom =
         container.scrollHeight - container.scrollTop - container.clientHeight;
+      const isAtBottom = distanceFromBottom <= 48;
+      isAtBottomRef.current = isAtBottom;
       setShowScrollBottom(distanceFromBottom > 160);
+
+      if (conversation?._id) {
+        onSaveScrollState?.(conversation._id, container.scrollTop, isAtBottom);
+      }
 
       if (container.scrollTop < 72 && hasMoreMessages && !loadingOlderMessages) {
         handleTriggerLoadOlder();
       }
-    }, [hasMoreMessages, loadingOlderMessages, handleTriggerLoadOlder]);
+    }, [conversation?._id, onSaveScrollState, hasMoreMessages, loadingOlderMessages, handleTriggerLoadOlder]);
 
     const scrollToLatest = useCallback(() => {
+      isAtBottomRef.current = true;
+      if (conversation?._id && scrollContainerRef.current) {
+        onSaveScrollState?.(
+          conversation._id,
+          scrollContainerRef.current.scrollHeight,
+          true
+        );
+      }
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }, []);
+    }, [conversation?._id, onSaveScrollState]);
 
-    const handleReply = useCallback((msg) => {
-      setReplyTo(msg);
-      setFocusSignal((prev) => prev + 1);
-    }, []);
+    const handleReply = useCallback(
+      (msg) => {
+        if (conversation?._id) {
+          onTabReplyToChange?.(conversation._id, msg);
+        }
+        setFocusSignal((prev) => prev + 1);
+      },
+      [conversation?._id, onTabReplyToChange]
+    );
 
     const handleCancelReply = useCallback(() => {
-      setReplyTo(null);
-    }, []);
+      if (conversation?._id) {
+        onTabReplyToChange?.(conversation._id, null);
+      }
+    }, [conversation?._id, onTabReplyToChange]);
 
     const timelineItems = useMemo(() => {
       const items = [];
@@ -199,53 +266,65 @@ const ChatWindow = memo(
 
     if (!conversation) {
       return (
-        <main className="ps-chat-canvas flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <div className="max-w-md rounded-3xl border border-sky-200/80 bg-white/90 p-8 shadow-lg shadow-sky-900/5 backdrop-blur-md">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-100 text-sky-600 ring-1 ring-sky-200">
+        <main className="ps-chat-canvas flex flex-1 flex-col items-center justify-center p-4 text-center sm:p-6">
+          <div className="w-full max-w-md rounded-3xl border border-sky-200/80 bg-white/90 p-5 shadow-lg shadow-sky-900/5 backdrop-blur-md sm:p-8 dark:border-slate-800 dark:bg-slate-900/90 dark:shadow-black/40">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-100 text-sky-600 ring-1 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-400 dark:ring-sky-500/30">
               <Radio className="h-7 w-7" />
             </div>
 
-            <h1 className="mt-5 font-display text-xl font-bold tracking-tight text-slate-900">
-              Welcome to PingSpace
+            <h1 className="mt-5 font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              No Conversation Tabs Open
             </h1>
-            <p className="mt-2 text-sm leading-relaxed text-slate-500">
-              Select a conversation on the left to continue messaging, or connect with friends and new people across the workspace.
+            <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+              Open a new tab to chat with friends, or pick a conversation from the sidebar. Each tab preserves its own draft, scroll position, and unread updates.
             </p>
 
-            <div className="mt-6 grid grid-cols-3 gap-2.5">
-              <div className="rounded-2xl border border-sky-100 bg-sky-50/70 px-3 py-2.5">
-                <p className="font-display text-lg font-bold text-sky-700 tabular-nums">
+            <div className="mt-6 grid grid-cols-3 gap-2 sm:gap-2.5">
+              <div className="rounded-2xl border border-sky-100 bg-sky-50/70 px-2 py-2.5 sm:px-3 dark:border-slate-800 dark:bg-slate-800/70">
+                <p className="font-display text-lg font-bold text-sky-700 tabular-nums dark:text-sky-400">
                   {conversationsCount}
                 </p>
-                <p className="text-[11px] font-medium text-slate-500">Chats</p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Chats</p>
               </div>
-              <div className="rounded-2xl border border-sky-100 bg-sky-50/70 px-3 py-2.5">
-                <p className="font-display text-lg font-bold text-sky-700 tabular-nums">
+              <div className="rounded-2xl border border-sky-100 bg-sky-50/70 px-2 py-2.5 sm:px-3 dark:border-slate-800 dark:bg-slate-800/70">
+                <p className="font-display text-lg font-bold text-sky-700 tabular-nums dark:text-sky-400">
                   {friendsCount}
                 </p>
-                <p className="text-[11px] font-medium text-slate-500">Friends</p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Friends</p>
               </div>
-              <div className="rounded-2xl border border-sky-100 bg-sky-50/70 px-3 py-2.5">
-                <p className="font-display text-lg font-bold text-sky-700 tabular-nums">
+              <div className="rounded-2xl border border-sky-100 bg-sky-50/70 px-2 py-2.5 sm:px-3 dark:border-slate-800 dark:bg-slate-800/70">
+                <p className="font-display text-lg font-bold text-sky-700 tabular-nums dark:text-sky-400">
                   {incomingCount}
                 </p>
-                <p className="text-[11px] font-medium text-slate-500">Requests</p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Requests
+                </p>
               </div>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              {onOpenNewTab && (
+                <button
+                  type="button"
+                  onClick={onOpenNewTab}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:outline-none dark:focus-visible:ring-offset-slate-900"
+                >
+                  <Plus className="h-4 w-4" />
+                  Start New Chat
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenFriends}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:outline-none"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-4 text-xs font-semibold text-sky-700 transition hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700 dark:focus-visible:ring-offset-slate-900"
               >
                 <Users className="h-4 w-4" />
-                Message a Friend
+                Friends
               </button>
               <button
                 type="button"
                 onClick={onOpenDiscover}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-4 py-2.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:outline-none"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-4 text-xs font-semibold text-sky-700 transition hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 focus-visible:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700 dark:focus-visible:ring-offset-slate-900"
               >
                 <Sparkles className="h-4 w-4" />
                 Find People
@@ -257,15 +336,15 @@ const ChatWindow = memo(
     }
 
     return (
-      <main className="relative flex h-full min-w-0 flex-1 flex-col bg-[#F3F9FF]">
+      <main className="relative flex h-full min-w-0 flex-1 flex-col bg-[#F3F9FF] dark:bg-[#0B1120]">
         {/* Chat Header */}
-        <header className="z-10 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-sky-200/80 bg-white/95 px-3 backdrop-blur-md sm:px-5">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        <header className="z-10 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sky-200/80 bg-white/95 px-2.5 backdrop-blur-md sm:h-16 sm:gap-3 sm:px-5 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onBack}
               aria-label="Back to conversations"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-600 transition hover:bg-sky-50 hover:text-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none md:hidden"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-600 transition hover:bg-sky-50 hover:text-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none sm:h-10 sm:w-10 md:hidden dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-sky-400"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -279,35 +358,39 @@ const ChatWindow = memo(
             />
 
             <div className="min-w-0">
-              <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base">
+              <h2 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base dark:text-slate-100">
                 {peerName}
               </h2>
-              <p className="truncate text-xs text-slate-500">
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                 {isPeerTyping ? (
-                  <span className="font-semibold text-sky-600">typing...</span>
+                  <span className="font-semibold text-sky-600 dark:text-sky-400">typing...</span>
                 ) : peer?.isOnline ? (
-                  <span className="font-medium text-emerald-600">Active now</span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    Active now
+                  </span>
                 ) : (
                   formatPresence(peer)
                 )}
                 {!isPeerTyping && peer?.username && (
-                  <span className="ml-1.5 text-slate-400">• @{peer.username}</span>
+                  <span className="ml-1.5 hidden text-slate-400 sm:inline dark:text-slate-500">
+                    • @{peer.username}
+                  </span>
                 )}
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={onRefreshMessages}
               disabled={loadingMessages}
               title="Sync messages"
               aria-label="Refresh messages"
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-sky-50 hover:text-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none disabled:opacity-50"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-sky-50 hover:text-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-400"
             >
               <RefreshCw
-                className={`h-4 w-4 ${loadingMessages ? 'animate-spin text-sky-600' : ''}`}
+                className={`h-4 w-4 ${loadingMessages ? 'animate-spin text-sky-600 dark:text-sky-400' : ''}`}
               />
             </button>
 
@@ -319,8 +402,8 @@ const ChatWindow = memo(
               aria-expanded={showInfoDrawer}
               className={`flex h-9 w-9 items-center justify-center rounded-xl transition focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none ${
                 showInfoDrawer
-                  ? 'bg-sky-100 text-sky-700'
-                  : 'text-slate-500 hover:bg-sky-50 hover:text-sky-700'
+                  ? 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                  : 'text-slate-500 hover:bg-sky-50 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-400'
               }`}
             >
               <Info className="h-4 w-4" />
@@ -332,21 +415,21 @@ const ChatWindow = memo(
         {!isDemo && connectionStatus !== 'connected' && (
           <div
             role="status"
-            className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800"
+            className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-center text-xs font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
           >
             {connectionStatus === 'offline' ? (
               <>
-                <WifiOff className="h-3.5 w-3.5 text-amber-600" />
+                <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span>You are offline. Waiting for network connection to restore...</span>
               </>
             ) : connectionStatus === 'reconnecting' || connectionStatus === 'connecting' ? (
               <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-600" />
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 dark:text-amber-400" />
                 <span>Reconnecting to real-time messaging...</span>
               </>
             ) : (
               <>
-                <WifiOff className="h-3.5 w-3.5 text-amber-600" />
+                <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span>Real-time socket paused — messages will send via API fallback.</span>
               </>
             )}
@@ -358,20 +441,20 @@ const ChatWindow = memo(
             <div
               ref={scrollContainerRef}
               onScroll={handleScroll}
-              className="ps-chat-canvas ps-scroll flex-1 overflow-y-auto px-3 py-4 sm:px-6"
+              className="ps-chat-canvas ps-scroll flex-1 overflow-y-auto px-2.5 py-4 sm:px-6"
             >
               {loadingMessages ? (
                 <MessageThreadSkeleton />
               ) : messages.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center py-10 text-center">
-                  <div className="max-w-sm rounded-3xl border border-sky-200/80 bg-white/95 p-6 shadow-sm">
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-100 text-sky-600">
+                <div className="flex h-full flex-col items-center justify-center py-8 text-center">
+                  <div className="w-full max-w-sm rounded-3xl border border-sky-200/80 bg-white/95 p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900/95">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-100 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
                       <MessageCircle className="h-6 w-6" />
                     </div>
-                    <h3 className="mt-3.5 font-display text-sm font-bold text-slate-900">
+                    <h3 className="mt-3.5 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                       Say hello to {peerName}
                     </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                    <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                       This is the beginning of your direct conversation. Send a quick greeting below!
                     </p>
                     <div className="mt-4 flex flex-wrap justify-center gap-1.5">
@@ -380,7 +463,7 @@ const ChatWindow = memo(
                           key={greeting}
                           type="button"
                           onClick={() => onSendMessage(greeting)}
-                          className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-800 transition hover:bg-sky-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none"
+                          className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-800 transition hover:bg-sky-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700"
                         >
                           {greeting}
                         </button>
@@ -397,7 +480,7 @@ const ChatWindow = memo(
                         type="button"
                         disabled={loadingOlderMessages}
                         onClick={handleTriggerLoadOlder}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-sky-700 shadow-2xs transition hover:bg-sky-50 disabled:opacity-60"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-white/95 px-3.5 py-1.5 text-xs font-semibold text-sky-700 shadow-2xs transition hover:bg-sky-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/95 dark:text-sky-400 dark:hover:bg-slate-800"
                       >
                         {loadingOlderMessages ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -412,7 +495,7 @@ const ChatWindow = memo(
                   {timelineItems.map((item) =>
                     item.type === 'divider' ? (
                       <div key={item.id} className="my-4 flex justify-center">
-                        <span className="rounded-full border border-sky-200/80 bg-white/90 px-3 py-1 text-[11px] font-semibold text-sky-800 shadow-2xs backdrop-blur-xs">
+                        <span className="rounded-full border border-sky-200/80 bg-white/90 px-3 py-1 text-[11px] font-semibold text-sky-800 shadow-2xs backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/90 dark:text-sky-300">
                           {item.label}
                         </span>
                       </div>
@@ -433,13 +516,13 @@ const ChatWindow = memo(
 
                   {isPeerTyping && (
                     <div className="mt-3 flex items-center gap-2">
-                      <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-xs border border-sky-100 bg-white px-3.5 py-2.5 shadow-xs shadow-sky-900/5">
+                      <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-xs border border-sky-100 bg-white px-3.5 py-2.5 shadow-xs shadow-sky-900/5 dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/30">
                         <span className="flex items-center gap-1">
                           <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-sky-500 [animation-delay:-0.3s]" />
                           <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-sky-500 [animation-delay:-0.15s]" />
                           <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-sky-500" />
                         </span>
-                        <span className="text-xs font-medium text-slate-500">
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           {typingUsers[0]?.userName?.split(' ')[0] || peerName.split(' ')[0]} is typing
                         </span>
                       </div>
@@ -456,7 +539,7 @@ const ChatWindow = memo(
                 type="button"
                 onClick={scrollToLatest}
                 aria-label="Scroll to latest messages"
-                className="absolute right-5 bottom-24 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-sky-200 bg-white text-sky-700 shadow-md transition hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none"
+                className="absolute right-4 bottom-24 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-sky-200 bg-white text-sky-700 shadow-md transition hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none sm:right-5 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-400 dark:hover:bg-slate-800"
               >
                 <ArrowDown className="h-4 w-4" />
               </button>
@@ -466,7 +549,11 @@ const ChatWindow = memo(
               conversationId={conversation._id}
               peerName={peerName}
               sendingMessage={sendingMessage}
-              replyTo={replyTo}
+              initialDraft={tabDraft}
+              onDraftChange={onTabDraftChange}
+              stagedMedia={tabStagedMedia}
+              onStagedMediaChange={onTabStagedMediaChange}
+              replyTo={tabReplyTo}
               onCancelReply={handleCancelReply}
               onTypingChange={onTypingChange}
               onSendMessage={onSendMessage}
@@ -479,17 +566,17 @@ const ChatWindow = memo(
           {showInfoDrawer && peer && (
             <aside
               aria-label="Contact details"
-              className="ps-scroll absolute inset-y-0 right-0 z-20 w-72 overflow-y-auto border-l border-sky-200 bg-white p-5 shadow-xl lg:static lg:shadow-none"
+              className="ps-scroll absolute inset-y-0 right-0 z-20 w-72 max-w-[85vw] overflow-y-auto border-l border-sky-200 bg-white p-5 shadow-xl lg:static lg:shadow-none dark:border-slate-800 dark:bg-slate-900 dark:shadow-black/50"
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-sm font-bold text-slate-900">
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                   Contact Info
                 </h3>
                 <button
                   type="button"
                   onClick={() => setShowInfoDrawer(false)}
                   aria-label="Close contact info"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-sky-50 hover:text-slate-700"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-sky-50 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -503,40 +590,42 @@ const ChatWindow = memo(
                   showStatus
                   isOnline={Boolean(peer.isOnline)}
                 />
-                <h4 className="mt-3 font-display text-base font-bold text-slate-900">
+                <h4 className="mt-3 font-display text-base font-bold text-slate-900 dark:text-slate-100">
                   {peer.name}
                 </h4>
                 {peer.username && (
-                  <p className="text-xs font-medium text-sky-700">@{peer.username}</p>
+                  <p className="text-xs font-medium text-sky-700 dark:text-sky-400">
+                    @{peer.username}
+                  </p>
                 )}
                 <span
                   className={`mt-2 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                     peer.isOnline
-                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                      : 'bg-slate-100 text-slate-600'
+                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:ring-emerald-500/30'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                   }`}
                 >
                   {peer.isOnline ? 'Active now' : formatPresence(peer)}
                 </span>
               </div>
 
-              <div className="mt-6 space-y-3 border-t border-sky-100 pt-5">
-                <div className="rounded-2xl bg-sky-50/70 p-3.5">
+              <div className="mt-6 space-y-3 border-t border-sky-100 pt-5 dark:border-slate-800">
+                <div className="rounded-2xl bg-sky-50/70 p-3.5 dark:bg-slate-800/70">
                   <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
                     About
                   </p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                  <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-200">
                     {peer.bio || 'No bio added yet.'}
                   </p>
                 </div>
 
                 {peer.email && (
-                  <div className="rounded-2xl bg-sky-50/70 p-3.5">
+                  <div className="rounded-2xl bg-sky-50/70 p-3.5 dark:bg-slate-800/70">
                     <p className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
                       Email
                     </p>
-                    <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 break-all">
-                      <Mail className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                    <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 break-all dark:text-slate-200">
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
                       {peer.email}
                     </p>
                   </div>

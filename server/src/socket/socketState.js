@@ -2,6 +2,8 @@ const userSockets = new Map();
 
 export const getUserRoom = (userId) => `user:${userId.toString()}`;
 
+export const getSessionRoom = (sessionId) => `session:${sessionId.toString()}`;
+
 export const getConversationRoom = (conversationId) =>
   `conversation:${conversationId.toString()}`;
 

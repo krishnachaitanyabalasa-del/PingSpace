@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import { Radio } from 'lucide-react';
+import BrandLogo from '@/components/BrandLogo';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import MainLayout from '@/layouts/MainLayout';
 
@@ -12,11 +12,11 @@ const ProfilePage = lazy(() => import('@/pages/ProfilePage'));
 const RegisterPage = lazy(() => import('@/pages/RegisterPage'));
 
 const RouteLoader = () => (
-  <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#EFF6FF]">
-    <span className="flex h-11 w-11 animate-pulse items-center justify-center rounded-2xl bg-sky-600 text-white shadow-md shadow-sky-900/15">
-      <Radio className="h-5 w-5" />
-    </span>
-    <p className="text-xs font-semibold tracking-wide text-sky-700">Loading PingSpace...</p>
+  <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#EFF6FF] dark:bg-[#090D16]">
+    <BrandLogo size="lg" className="animate-pulse" />
+    <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+      Loading PingSpace...
+    </p>
   </div>
 );
 

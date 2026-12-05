@@ -136,12 +136,12 @@ const EmojiPicker = ({ onSelect, onClose }) => {
       ref={containerRef}
       role="dialog"
       aria-label="Emoji picker"
-      className="animate-ps-toast w-72 overflow-hidden rounded-2xl border border-sky-200 bg-white shadow-xl shadow-sky-950/10 sm:w-80"
+      className="animate-ps-toast w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-sky-200 bg-white shadow-xl shadow-sky-950/10 dark:border-slate-700 dark:bg-slate-900 dark:shadow-black/50"
     >
       {/* Search Header */}
-      <div className="border-b border-sky-100 bg-sky-50/60 p-2.5">
+      <div className="border-b border-sky-100 bg-sky-50/60 p-2.5 dark:border-slate-800 dark:bg-slate-800/70">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-sky-500" />
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-sky-500 dark:text-sky-400" />
           <input
             type="text"
             value={search}
@@ -149,14 +149,14 @@ const EmojiPicker = ({ onSelect, onClose }) => {
             placeholder="Search emoji..."
             aria-label="Search emoji"
             autoFocus
-            className="w-full rounded-xl border border-sky-200 bg-white py-1.5 pr-7 pl-8 text-xs text-slate-900 placeholder-slate-400 focus:border-sky-400 focus:outline-none"
+            className="w-full rounded-xl border border-sky-200 bg-white py-1.5 pr-7 pl-8 text-base text-slate-900 placeholder-slate-400 focus:border-sky-400 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-500"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
               aria-label="Clear emoji search"
-              className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -172,7 +172,7 @@ const EmojiPicker = ({ onSelect, onClose }) => {
                 type="button"
                 onClick={() => onSelect(emoji)}
                 aria-label={`Insert ${emoji}`}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-base transition hover:scale-110 hover:bg-sky-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-base transition hover:scale-110 hover:bg-sky-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none dark:hover:bg-slate-700"
               >
                 {emoji}
               </button>
@@ -183,7 +183,7 @@ const EmojiPicker = ({ onSelect, onClose }) => {
 
       {/* Category Tabs */}
       {!search.trim() && (
-        <div className="flex border-b border-sky-100 bg-white px-2 py-1">
+        <div className="flex border-b border-sky-100 bg-white px-2 py-1 dark:border-slate-800 dark:bg-slate-900">
           {EMOJI_CATEGORIES.map((category) => {
             const active = activeCategory === category.id;
             return (
@@ -193,8 +193,8 @@ const EmojiPicker = ({ onSelect, onClose }) => {
                 onClick={() => setActiveCategory(category.id)}
                 className={`flex flex-1 items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-medium transition ${
                   active
-                    ? 'bg-sky-100 text-sky-800'
-                    : 'text-slate-500 hover:bg-sky-50 hover:text-slate-700'
+                    ? 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
+                    : 'text-slate-500 hover:bg-sky-50 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
                 }`}
               >
                 <category.icon className="h-3.5 w-3.5" />
@@ -208,7 +208,7 @@ const EmojiPicker = ({ onSelect, onClose }) => {
       {/* Emoji Grid */}
       <div className="ps-scroll grid max-h-52 grid-cols-7 gap-1 overflow-y-auto p-2.5">
         {filteredItems.length === 0 ? (
-          <div className="col-span-7 flex flex-col items-center py-6 text-center text-xs text-slate-400">
+          <div className="col-span-7 flex flex-col items-center py-6 text-center text-xs text-slate-400 dark:text-slate-500">
             <Sparkles className="mb-1.5 h-4 w-4 text-sky-400" />
             No emojis matched &ldquo;{search.trim()}&rdquo;
           </div>
@@ -219,7 +219,7 @@ const EmojiPicker = ({ onSelect, onClose }) => {
               type="button"
               onClick={() => onSelect(item.char)}
               aria-label={`Insert ${item.keywords.split(' ')[0]} emoji`}
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-xl transition hover:scale-110 hover:bg-sky-50 active:scale-95 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-xl transition hover:scale-110 hover:bg-sky-50 active:scale-95 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none dark:hover:bg-slate-800"
             >
               {item.char}
             </button>
@@ -227,9 +227,9 @@ const EmojiPicker = ({ onSelect, onClose }) => {
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-sky-100 bg-sky-50/40 px-3 py-1.5 text-[10px] text-slate-400">
+      <div className="flex items-center justify-between border-t border-sky-100 bg-sky-50/40 px-3 py-1.5 text-[10px] text-slate-400 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-500">
         <span className="flex items-center gap-1">
-          <Flame className="h-3 w-3 text-sky-500" />
+          <Flame className="h-3 w-3 text-sky-500 dark:text-sky-400" />
           Click to insert at cursor
         </span>
         <span>Esc to close</span>

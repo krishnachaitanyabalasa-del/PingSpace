@@ -1,5 +1,5 @@
 import { Navigate, useLocation } from 'react-router-dom';
-import { Radio } from 'lucide-react';
+import BrandLogo from '@/components/BrandLogo';
 import { useAuth } from '@/hooks/useAuth';
 
 const ProtectedRoute = ({ children }) => {
@@ -8,11 +8,9 @@ const ProtectedRoute = ({ children }) => {
 
   if (initializing) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#EFF6FF]">
-        <span className="flex h-12 w-12 animate-pulse items-center justify-center rounded-2xl bg-sky-600 text-white shadow-md shadow-sky-900/15">
-          <Radio className="h-6 w-6" />
-        </span>
-        <p className="text-xs font-semibold tracking-wide text-sky-700">
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[#EFF6FF] dark:bg-[#090D16]">
+        <BrandLogo size="lg" className="animate-pulse" />
+        <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
           Connecting to PingSpace...
         </p>
       </div>

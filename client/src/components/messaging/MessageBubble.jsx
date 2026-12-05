@@ -91,7 +91,7 @@ const MessageBubble = memo(
             onClick={() => onReply(message)}
             title="Reply"
             aria-label="Reply to message"
-            className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 opacity-0 transition group-hover:opacity-100 hover:bg-sky-100 hover:text-sky-700 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none"
+            className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 opacity-0 transition group-hover:opacity-100 hover:bg-sky-100 hover:text-sky-700 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-sky-400"
           >
             <CornerUpLeft className="h-3.5 w-3.5" />
           </button>
@@ -100,23 +100,25 @@ const MessageBubble = memo(
         <div
           className={`relative max-w-[85%] px-3.5 py-2 sm:max-w-[72%] lg:max-w-[64%] ${bubbleRadius} ${
             message.uploadError
-              ? 'border border-rose-300 bg-rose-50 text-slate-900 shadow-xs'
+              ? 'border border-rose-300 bg-rose-50 text-slate-900 shadow-xs dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-100'
               : isOwn
-                ? 'bg-[#0369A1] text-white shadow-xs shadow-sky-950/10'
-                : 'border border-sky-100 bg-white text-slate-800 shadow-xs shadow-sky-900/5'
+                ? 'bg-[#0369A1] text-white shadow-xs shadow-sky-950/10 dark:bg-sky-600'
+                : 'border border-sky-100 bg-white text-slate-800 shadow-xs shadow-sky-900/5 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-100 dark:shadow-black/30'
           }`}
         >
           {message.replyTo && (
             <div
               className={`mb-1.5 rounded-xl border-l-2 px-2.5 py-1.5 text-xs ${
                 isOwn && !message.uploadError
-                  ? 'border-sky-300 bg-sky-900/35 text-sky-100'
-                  : 'border-sky-500 bg-sky-50 text-slate-600'
+                  ? 'border-sky-300 bg-sky-900/35 text-sky-100 dark:bg-sky-950/40'
+                  : 'border-sky-500 bg-sky-50 text-slate-600 dark:border-sky-400 dark:bg-slate-900/60 dark:text-slate-300'
               }`}
             >
               <p
                 className={`font-semibold ${
-                  isOwn && !message.uploadError ? 'text-sky-200' : 'text-sky-700'
+                  isOwn && !message.uploadError
+                    ? 'text-sky-200'
+                    : 'text-sky-700 dark:text-sky-300'
                 }`}
               >
                 {message.replyTo.sender?.name || 'Message'}
@@ -192,13 +194,15 @@ const MessageBubble = memo(
                       key={att.mediaId || idx}
                       className={`rounded-xl p-2.5 ${
                         isOwn && !message.uploadError
-                          ? 'bg-sky-900/35'
-                          : 'border border-sky-100 bg-sky-50/70'
+                          ? 'bg-sky-900/35 dark:bg-sky-950/40'
+                          : 'border border-sky-100 bg-sky-50/70 dark:border-slate-700 dark:bg-slate-900/60'
                       }`}
                     >
                       <div
                         className={`mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium ${
-                          isOwn && !message.uploadError ? 'text-sky-100' : 'text-slate-600'
+                          isOwn && !message.uploadError
+                            ? 'text-sky-100'
+                            : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         <span className="flex items-center gap-1.5 truncate">
@@ -213,7 +217,7 @@ const MessageBubble = memo(
                         src={att.url}
                         controls
                         preload="metadata"
-                        className="h-9 w-56 max-w-full sm:w-64"
+                        className="h-9 w-full min-w-[180px] max-w-[230px] sm:w-64 sm:max-w-full"
                       />
                     </div>
                   );
@@ -255,12 +259,12 @@ const MessageBubble = memo(
             )}
 
           {message.uploadError && (
-            <div className="mt-2 rounded-xl border border-rose-200 bg-white/90 p-2.5 text-xs text-rose-700">
+            <div className="mt-2 rounded-xl border border-rose-200 bg-white/90 p-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/80 dark:text-rose-200">
               <p className="flex items-center gap-1.5 font-semibold">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
                 <span>{message.uploadError}</span>
               </p>
-              <div className="mt-2 flex items-center gap-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 {onRetryUpload && (
                   <button
                     type="button"
@@ -275,7 +279,7 @@ const MessageBubble = memo(
                   <button
                     type="button"
                     onClick={() => onDismissFailed(message._id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-600 transition hover:bg-rose-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/30 dark:bg-rose-900/50 dark:text-rose-200 dark:hover:bg-rose-900"
                   >
                     <Trash2 className="h-3 w-3" />
                     Remove
@@ -298,7 +302,7 @@ const MessageBubble = memo(
           <div
             className={`mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums ${
               message.uploadError
-                ? 'text-rose-600'
+                ? 'text-rose-600 dark:text-rose-300'
                 : isOwn
                   ? 'text-sky-100/90'
                   : 'text-slate-400'
@@ -327,7 +331,7 @@ const MessageBubble = memo(
             onClick={() => onReply(message)}
             title="Reply"
             aria-label="Reply to message"
-            className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 opacity-0 transition group-hover:opacity-100 hover:bg-sky-100 hover:text-sky-700 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none"
+            className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-400 opacity-0 transition group-hover:opacity-100 hover:bg-sky-100 hover:text-sky-700 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-sky-400"
           >
             <CornerUpLeft className="h-3.5 w-3.5" />
           </button>

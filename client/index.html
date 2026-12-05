@@ -2,8 +2,20 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="icon" type="image/png" href="/pingspace-logo.png" />
+    <link rel="apple-touch-icon" href="/pingspace-logo.png" />
     <title>PingSpace — Messaging</title>
+    <script>
+      (function () {
+        try {
+          if (window.localStorage.getItem('pingspace_theme') === 'dark') {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -11,7 +23,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#EFF6FF] text-slate-900 antialiased selection:bg-sky-200 selection:text-sky-950">
+  <body class="bg-[#EFF6FF] text-slate-900 antialiased selection:bg-sky-200 selection:text-sky-950 dark:bg-[#090D16] dark:text-slate-100 dark:selection:bg-sky-500/30 dark:selection:text-sky-100">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

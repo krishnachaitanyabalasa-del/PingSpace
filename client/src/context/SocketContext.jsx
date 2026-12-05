@@ -1,9 +1,11 @@
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
+import { getAccessToken, refreshAccessToken } from '@/api/authSession';
+import { SocketContext } from '@/context/contexts';
 import { useAuth } from '@/hooks/useAuth';
+import { useTabs } from '@/hooks/useTabs';
 import { useToast } from '@/hooks/useToast';
-
-const SocketContext = createContext(null);
 
 const formatPreview = (message) => {
   const clean = (message?.content || '').trim();
@@ -18,6 +20,8 @@ const formatPreview = (message) => {
 
 export const SocketProvider = ({ children }) => {
   const { user, isAuthenticated } = useAuth();
+  const { requestOpenConversation } = useTabs();
+  const navigate = useNavigate();
   const toast = useToast();
   const [socket, setSocket] = useState(null);
   const [rawStatus, setRawStatus] = useState('disconnected');
@@ -29,6 +33,8 @@ export const SocketProvider = ({ children }) => {
   const notifiedMessageIdsRef = useRef(new Set());
   const userIdRef = useRef(null);
   const toastRef = useRef(toast);
+  const openConvRef = useRef(requestOpenConversation);
+  const navigateRef = useRef(navigate);
 
   useEffect(() => {
     userIdRef.current = user?._id ? user._id.toString() : null;
@@ -37,6 +43,14 @@ export const SocketProvider = ({ children }) => {
   useEffect(() => {
     toastRef.current = toast;
   }, [toast]);
+
+  useEffect(() => {
+    openConvRef.current = requestOpenConversation;
+  }, [requestOpenConversation]);
+
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
 
   const setActiveChatView = useCallback(({ conversationId = null, isViewingChat = false } = {}) => {
     activeChatRef.current = { conversationId, isViewingChat };
@@ -83,6 +97,7 @@ export const SocketProvider = ({ children }) => {
 
     const instance = io(socketUrl, {
       withCredentials: true,
+      auth: (cb) => cb({ token: getAccessToken() }),
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -95,7 +110,10 @@ export const SocketProvider = ({ children }) => {
     activeSocketRef.current = instance;
     setSocket(instance);
 
+    let refreshingSocketAuth = false;
+
     const handleConnect = () => {
+      refreshingSocketAuth = false;
       setRawStatus('connected');
     };
 
@@ -108,10 +126,34 @@ export const SocketProvider = ({ children }) => {
     };
 
     const handleReconnect = () => {
+      refreshingSocketAuth = false;
       setRawStatus('connected');
     };
 
-    const handleConnectError = () => {
+    const handleConnectError = async (err) => {
+      const msg = err?.message || '';
+      const isAuthError =
+        msg === 'TOKEN_EXPIRED' ||
+        msg === 'AUTH_REQUIRED' ||
+        msg === 'INVALID_TOKEN' ||
+        msg === 'SESSION_REVOKED';
+
+      if (isAuthError && !refreshingSocketAuth) {
+        refreshingSocketAuth = true;
+        setRawStatus('reconnecting');
+        try {
+          await refreshAccessToken();
+          if (activeSocketRef.current === instance && !instance.connected) {
+            instance.connect();
+          }
+        } catch {
+          setRawStatus('disconnected');
+        } finally {
+          refreshingSocketAuth = false;
+        }
+        return;
+      }
+
       setRawStatus((prev) => (prev === 'connected' ? 'reconnecting' : 'disconnected'));
     };
 
@@ -168,7 +210,13 @@ export const SocketProvider = ({ children }) => {
       }
 
       const senderName = message.sender?.name || 'New message';
-      toastRef.current.info(`Message from ${senderName}`, formatPreview(message));
+      toastRef.current.info(`Message from ${senderName}`, formatPreview(message), {
+        actionLabel: 'Open chat',
+        onAction: () => {
+          openConvRef.current(conversationId);
+          navigateRef.current('/');
+        },
+      });
     };
 
     instance.on('connect', handleConnect);
@@ -244,5 +292,3 @@ export const SocketProvider = ({ children }) => {
 
   return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;
 };
-
-export default SocketContext;

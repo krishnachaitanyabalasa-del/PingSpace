@@ -96,8 +96,8 @@ const ConversationList = memo(
             onClick={() => onSelectConversation(conv)}
             className={`group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none ${
               isActive
-                ? 'bg-sky-100/90 ring-1 ring-sky-300/80'
-                : 'hover:bg-sky-50/90 active:bg-sky-100/70'
+                ? 'bg-sky-100/90 ring-1 ring-sky-300/80 dark:bg-sky-500/15 dark:ring-sky-500/30'
+                : 'hover:bg-sky-50/90 active:bg-sky-100/70 dark:hover:bg-slate-800/70 dark:active:bg-slate-800'
             }`}
           >
             <UserAvatar
@@ -112,14 +112,18 @@ const ConversationList = memo(
               <div className="flex items-baseline justify-between gap-2">
                 <p
                   className={`truncate text-sm font-semibold ${
-                    isActive ? 'text-sky-950' : 'text-slate-900'
+                    isActive
+                      ? 'text-sky-950 dark:text-white'
+                      : 'text-slate-900 dark:text-slate-100'
                   }`}
                 >
                   {displayName}
                 </p>
                 <span
                   className={`shrink-0 text-[11px] tabular-nums ${
-                    unreadCount > 0 ? 'font-semibold text-sky-700' : 'text-slate-400'
+                    unreadCount > 0
+                      ? 'font-semibold text-sky-700 dark:text-sky-400'
+                      : 'text-slate-400 dark:text-slate-500'
                   }`}
                 >
                   {formatConversationTime(conv.lastMessageAt || conv.updatedAt)}
@@ -130,10 +134,10 @@ const ConversationList = memo(
                 <p
                   className={`truncate text-xs ${
                     isTypingHere
-                      ? 'font-semibold text-sky-600'
+                      ? 'font-semibold text-sky-600 dark:text-sky-400'
                       : unreadCount > 0
-                        ? 'font-medium text-slate-800'
-                        : 'text-slate-500'
+                        ? 'font-medium text-slate-800 dark:text-slate-200'
+                        : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {previewText}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ImagePlus, Loader2, Save, X } from 'lucide-react';
+import ThemeSelector from '@/components/ThemeSelector';
 import UserAvatar from '@/components/UserAvatar';
 
 const ALLOWED_AVATAR_TYPES = new Set([
@@ -88,31 +89,38 @@ const ProfileModal = ({ open, user, onClose, onSave }) => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-sky-950/35 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3 backdrop-blur-xs sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-ps-toast w-full max-w-lg overflow-hidden rounded-3xl border border-sky-200 bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-sky-100 bg-sky-50/70 px-6 py-4">
-          <h2
-            id="profile-modal-title"
-            className="font-display text-base font-bold text-slate-900"
-          >
-            Edit Profile
-          </h2>
+      <div className="animate-ps-toast ps-scroll max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-sky-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-sky-100 bg-sky-50/90 px-5 py-4 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div>
+            <h2
+              id="profile-modal-title"
+              className="font-display text-base font-bold text-slate-900 dark:text-white"
+            >
+              Profile &amp; Settings
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Manage your account info and theme preference
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close profile dialog"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-sky-100 hover:text-slate-700"
+            aria-label="Close profile and settings dialog"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition hover:bg-sky-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-6">
-          <div className="flex items-center gap-4">
+        <form onSubmit={handleSubmit} className="space-y-4 p-5 sm:p-6">
+          <ThemeSelector compact />
+
+          <div className="flex items-center gap-4 pt-1">
             <UserAvatar
               src={form.profilePicture}
               name={form.name}
@@ -121,9 +129,13 @@ const ProfileModal = ({ open, user, onClose, onSave }) => {
               isOnline
             />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-slate-900">{user?.name}</p>
-              <p className="truncate text-xs text-slate-500">{user?.email}</p>
-              <label className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-100">
+              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                {user?.name}
+              </p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                {user?.email}
+              </p>
+              <label className="mt-2.5 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-semibold text-sky-700 transition hover:bg-sky-100 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-300 dark:hover:bg-slate-700">
                 <ImagePlus className="h-3.5 w-3.5" />
                 Upload Photo
                 <input
@@ -137,14 +149,17 @@ const ProfileModal = ({ open, user, onClose, onSave }) => {
           </div>
 
           {error && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-200">
               {error}
             </div>
           )}
 
           <div className="grid gap-3.5 sm:grid-cols-2">
             <div>
-              <label htmlFor="modal-name" className="block text-xs font-semibold text-slate-700">
+              <label
+                htmlFor="modal-name"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
                 Display Name
               </label>
               <input
@@ -155,11 +170,14 @@ const ProfileModal = ({ open, user, onClose, onSave }) => {
                 maxLength={60}
                 value={form.name}
                 onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                className="mt-1 w-full rounded-xl border border-sky-200 bg-sky-50/50 px-3 py-2 text-sm text-slate-900 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-sky-200 bg-sky-50/50 px-3 py-2 text-base text-slate-900 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100 dark:focus:border-sky-500 dark:focus:bg-slate-950 dark:focus:ring-sky-500/20"
               />
             </div>
             <div>
-              <label htmlFor="modal-username" className="block text-xs font-semibold text-slate-700">
+              <label
+                htmlFor="modal-username"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
                 Username
               </label>
               <input
@@ -168,13 +186,16 @@ const ProfileModal = ({ open, user, onClose, onSave }) => {
                 value={form.username}
                 onChange={(e) => setForm((p) => ({ ...p, username: e.target.value }))}
                 placeholder="lowercase_handle"
-                className="mt-1 w-full rounded-xl border border-sky-200 bg-sky-50/50 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-sky-200 bg-sky-50/50 px-3 py-2 text-base text-slate-900 placeholder-slate-400 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-500 dark:focus:bg-slate-950 dark:focus:ring-sky-500/20"
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="modal-bio" className="block text-xs font-semibold text-slate-700">
+            <label
+              htmlFor="modal-bio"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
               Bio
             </label>
             <textarea
@@ -184,22 +205,22 @@ const ProfileModal = ({ open, user, onClose, onSave }) => {
               value={form.bio}
               onChange={(e) => setForm((p) => ({ ...p, bio: e.target.value }))}
               placeholder="Tell friends what you're working on..."
-              className="mt-1 w-full resize-none rounded-xl border border-sky-200 bg-sky-50/50 px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none"
+              className="mt-1 w-full resize-none rounded-xl border border-sky-200 bg-sky-50/50 px-3 py-2 text-base text-slate-900 placeholder-slate-400 focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-200 focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-500 dark:focus:bg-slate-950 dark:focus:ring-sky-500/20"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-sky-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-sky-50"
+              className="h-9 rounded-xl border border-sky-200 bg-white px-4 text-xs font-semibold text-slate-600 transition hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-60"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-60"
             >
               {saving ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

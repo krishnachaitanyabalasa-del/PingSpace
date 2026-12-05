@@ -2,7 +2,7 @@ import http from 'node:http';
 import app from './app.js';
 import env from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
-import { Message } from './models/index.js';
+import { Message, Session } from './models/index.js';
 import { closeSocketServer, initSocketServer } from './socket/index.js';
 
 let httpServer;
@@ -10,9 +10,14 @@ let httpServer;
 const startServer = async () => {
   const dbConnected = await connectDB();
   if (dbConnected) {
-    await Message.syncIndexes().catch((err) => {
-      console.warn(`[MongoDB] Message index sync warning: ${err.message}`);
-    });
+    await Promise.all([
+      Message.syncIndexes().catch((err) => {
+        console.warn(`[MongoDB] Message index sync warning: ${err.message}`);
+      }),
+      Session.syncIndexes().catch((err) => {
+        console.warn(`[MongoDB] Session index sync warning: ${err.message}`);
+      }),
+    ]);
   }
 
   httpServer = http.createServer(app);

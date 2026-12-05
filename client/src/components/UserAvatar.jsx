@@ -18,10 +18,10 @@ const DOT_SIZES = {
 };
 
 const AVATAR_TONES = [
-  'bg-sky-100 text-sky-700 ring-sky-200',
-  'bg-cyan-100 text-cyan-800 ring-cyan-200',
-  'bg-blue-100 text-blue-700 ring-blue-200',
-  'bg-teal-100 text-teal-800 ring-teal-200',
+  'bg-sky-100 text-sky-700 ring-sky-200 dark:bg-sky-500/20 dark:text-sky-300 dark:ring-sky-500/30',
+  'bg-cyan-100 text-cyan-800 ring-cyan-200 dark:bg-cyan-500/20 dark:text-cyan-300 dark:ring-cyan-500/30',
+  'bg-blue-100 text-blue-700 ring-blue-200 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-500/30',
+  'bg-teal-100 text-teal-800 ring-teal-200 dark:bg-teal-500/20 dark:text-teal-300 dark:ring-teal-500/30',
 ];
 
 const getToneClass = (name = '') => {
@@ -62,7 +62,7 @@ const UserAvatar = memo(({ src, name, size = 'md', showStatus = false, isOnline 
           loading="lazy"
           decoding="async"
           onError={() => setImgFailed(true)}
-          className={`${sizeClass} rounded-full object-cover ring-1 ring-sky-200`}
+          className={`${sizeClass} rounded-full object-cover ring-1 ring-sky-200 dark:ring-slate-700`}
         />
       ) : (
         <div
@@ -75,8 +75,8 @@ const UserAvatar = memo(({ src, name, size = 'md', showStatus = false, isOnline 
       {showStatus && (
         <span
           title={isOnline ? 'Online' : 'Offline'}
-          className={`absolute rounded-full ring-2 ring-white ${dotClass} ${
-            isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+          className={`absolute rounded-full ring-2 ring-white dark:ring-slate-900 ${dotClass} ${
+            isOnline ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
           }`}
         />
       )}

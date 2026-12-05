@@ -14,6 +14,7 @@ import { socketAuthMiddleware } from './socketAuth.js';
 import {
   addUserSocket,
   getConversationRoom,
+  getSessionRoom,
   getUserRoom,
   isUserOnline,
   removeUserSocket,
@@ -110,6 +111,16 @@ export const emitToUsers = (userIds, event, payload) => {
   ioInstance.to(rooms).emit(event, payload);
 };
 
+export const disconnectSessionSockets = (sessionId) => {
+  if (!ioInstance || !sessionId) return;
+  ioInstance.in(getSessionRoom(sessionId)).disconnectSockets(true);
+};
+
+export const disconnectUserSockets = (userId) => {
+  if (!ioInstance || !userId) return;
+  ioInstance.in(getUserRoom(userId)).disconnectSockets(true);
+};
+
 export const initSocketServer = (httpServer) => {
   if (ioInstance) {
     return ioInstance;
@@ -133,6 +144,9 @@ export const initSocketServer = (httpServer) => {
     const activeTypingConversations = new Set();
 
     socket.join(userRoom);
+    if (socket.sessionId) {
+      socket.join(getSessionRoom(socket.sessionId));
+    }
     const { isFirstConnection } = addUserSocket(userId, socket.id);
 
     const ensureAuthorizedConversation = async (conversationId) => {
@@ -146,31 +160,6 @@ export const initSocketServer = (httpServer) => {
       authorizedConversations.add(conversationId);
       return true;
     };
-
-    // Mark user online and flush pending delivery receipts when first socket connects
-    try {
-      const now = new Date();
-      if (isFirstConnection) {
-        await User.updateOne({ _id: userId }, { $set: { isOnline: true, lastSeenAt: now } });
-        await emitPresenceToPeers(userId, true, now);
-      }
-
-      const deliveryUpdates = await markAllPendingMessagesDelivered(userId);
-      for (const update of deliveryUpdates) {
-        const targetRooms = [
-          getConversationRoom(update.conversationId),
-          ...update.participantIds.map((pid) => getUserRoom(pid)),
-        ];
-        ioInstance.to(targetRooms).emit('message:delivered', {
-          conversationId: update.conversationId,
-          recipientId: update.recipientId,
-          messageIds: update.messageIds,
-          deliveredAt: update.deliveredAt,
-        });
-      }
-    } catch (error) {
-      console.error('[Socket] Connection hydration error:', error.message);
-    }
 
     const handleRestoreRooms = async ({ conversationIds } = {}, ack) => {
       try {
@@ -434,6 +423,31 @@ export const initSocketServer = (httpServer) => {
     socket.on('typing:start', handleTypingStart);
     socket.on('typing:stop', handleTypingStop);
     socket.on('disconnect', handleDisconnect);
+
+    // Mark user online and flush pending delivery receipts after registering listeners synchronously
+    try {
+      const now = new Date();
+      if (isFirstConnection) {
+        await User.updateOne({ _id: userId }, { $set: { isOnline: true, lastSeenAt: now } });
+        await emitPresenceToPeers(userId, true, now);
+      }
+
+      const deliveryUpdates = await markAllPendingMessagesDelivered(userId);
+      for (const update of deliveryUpdates) {
+        const targetRooms = [
+          getConversationRoom(update.conversationId),
+          ...update.participantIds.map((pid) => getUserRoom(pid)),
+        ];
+        ioInstance.to(targetRooms).emit('message:delivered', {
+          conversationId: update.conversationId,
+          recipientId: update.recipientId,
+          messageIds: update.messageIds,
+          deliveredAt: update.deliveredAt,
+        });
+      }
+    } catch (error) {
+      console.error('[Socket] Connection hydration error:', error.message);
+    }
   });
 
   return ioInstance;

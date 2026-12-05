@@ -2,20 +2,26 @@ import { BrowserRouter } from 'react-router-dom';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { AuthProvider } from '@/context/AuthContext';
 import { SocketProvider } from '@/context/SocketContext';
+import { TabProvider } from '@/context/TabContext';
+import { ThemeProvider } from '@/context/ThemeContext';
 import { ToastProvider } from '@/context/ToastContext';
 import AppRoutes from '@/routes/AppRoutes';
 
 const App = () => (
   <ErrorBoundary>
-    <ToastProvider>
-      <AuthProvider>
-        <SocketProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <AuthProvider>
           <BrowserRouter>
-            <AppRoutes />
+            <TabProvider>
+              <SocketProvider>
+                <AppRoutes />
+              </SocketProvider>
+            </TabProvider>
           </BrowserRouter>
-        </SocketProvider>
-      </AuthProvider>
-    </ToastProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </ThemeProvider>
   </ErrorBoundary>
 );
 

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   fetchConversationMessages,
   fetchConversations,
+  markConversationRead,
   openDirectConversation,
   sendConversationMessage,
   uploadConversationMedia,
@@ -19,6 +20,8 @@ import {
 } from '@/api/friendApi';
 import { searchUsers, updateMyProfile } from '@/api/userApi';
 import ChatWindow from '@/components/messaging/ChatWindow';
+import ConversationTabBar from '@/components/messaging/ConversationTabBar';
+import NewTabModal from '@/components/messaging/NewTabModal';
 import ProfileModal from '@/components/messaging/ProfileModal';
 import Sidebar from '@/components/messaging/Sidebar';
 import {
@@ -27,6 +30,7 @@ import {
 } from '@/data/demoWorkspaceData';
 import { useAuth } from '@/hooks/useAuth';
 import { useSocket } from '@/hooks/useSocket';
+import { useTabs } from '@/hooks/useTabs';
 import { useToast } from '@/hooks/useToast';
 
 const PAGE_SIZE = 30;
@@ -80,6 +84,28 @@ const patchUserPresence = (userObj, targetUserId, isOnline, lastSeenAt) => {
 const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   const { user: authUser, setUser: setAuthUser, logout } = useAuth();
   const { socket, isConnected, connectionStatus, emitWithAck, setActiveChatView } = useSocket();
+  const {
+    openTabIds,
+    activeTabId: activeConversationId,
+    tabMetaById,
+    draftsByTab,
+    replyToByTab,
+    stagedMediaByTab,
+    pendingConversationRequest,
+    activateScope,
+    openTab,
+    switchTab,
+    closeTab,
+    syncConversations,
+    patchTabPresence,
+    clearTabUnread,
+    setTabDraft,
+    setTabReplyTo,
+    setTabStagedMedia,
+    setTabScrollState,
+    getTabScrollState,
+    clearPendingConversationRequest,
+  } = useTabs();
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -91,12 +117,11 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [mobileView, setMobileView] = useState('sidebar');
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [newTabModalOpen, setNewTabModalOpen] = useState(false);
 
   const [conversations, setConversations] = useState([]);
   const [loadingConversations, setLoadingConversations] = useState(!demoMode);
-  const [activeConversationId, setActiveConversationId] = useState(
-    demoMode ? 'demo-conv-1' : null
-  );
+  const [conversationsHydrated, setConversationsHydrated] = useState(demoMode);
 
   const [messages, setMessages] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -131,6 +156,29 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   const inFlightConversationsRef = useRef(false);
   const inFlightFriendsRef = useRef(false);
   const searchSeqRef = useRef(0);
+
+  const demoInitTabsRef = useRef(false);
+  const tabScope = demoMode ? 'demo' : authUser?._id?.toString() || null;
+
+  useEffect(() => {
+    activateScope(tabScope);
+  }, [activateScope, tabScope]);
+
+  // Open an initial conversation tab on first /demo visit if sessionStorage has no saved demo tabs
+  useEffect(() => {
+    if (!demoMode || demoInitTabsRef.current) return;
+    demoInitTabsRef.current = true;
+    try {
+      const existingRaw = window.sessionStorage.getItem('pingspace_tabs_v1_demo');
+      if (!existingRaw && demoState?.conversations?.[0]) {
+        openTab(demoState.conversations[0]);
+      }
+    } catch {
+      if (demoState?.conversations?.[0]) {
+        openTab(demoState.conversations[0]);
+      }
+    }
+  }, [demoMode, demoState, openTab]);
 
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
@@ -197,10 +245,14 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   const displayedIncoming = demoMode ? demoState.incomingRequests : incomingRequests;
   const displayedOutgoing = demoMode ? demoState.outgoingRequests : outgoingRequests;
 
-  const activeConversation = useMemo(
-    () => displayedConversations.find((c) => c._id === activeConversationId) || null,
-    [displayedConversations, activeConversationId]
-  );
+  const activeConversation = useMemo(() => {
+    if (!activeConversationId) return null;
+    return (
+      displayedConversations.find((c) => c._id === activeConversationId) ||
+      tabMetaById[activeConversationId] ||
+      null
+    );
+  }, [displayedConversations, activeConversationId, tabMetaById]);
 
   const displayedMessages = useMemo(
     () =>
@@ -217,7 +269,10 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       if (!silent) setLoadingConversations(true);
       try {
         const res = await fetchConversations();
-        setConversations(res.data?.conversations || []);
+        const list = res.data?.conversations || [];
+        setConversations(list);
+        setConversationsHydrated(true);
+        syncConversations(list, { pruneMissing: true });
       } catch (err) {
         if (!silent) {
           toast.error('Failed to load conversations', err.message);
@@ -227,8 +282,14 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         if (!silent) setLoadingConversations(false);
       }
     },
-    [demoMode, toast]
+    [demoMode, syncConversations, toast]
   );
+
+  useEffect(() => {
+    if (conversationsHydrated) {
+      syncConversations(displayedConversations);
+    }
+  }, [displayedConversations, conversationsHydrated, syncConversations]);
 
   const loadFriendsAndRequests = useCallback(
     async (silent = false) => {
@@ -267,6 +328,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         setMessages(cached.messages);
         setHasMoreMessages(cached.hasMore);
         setLoadingMessages(false);
+        clearTabUnread(conversationId);
         return;
       }
 
@@ -321,13 +383,14 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         setConversations((prev) =>
           prev.map((c) => (c._id === conversationId ? { ...c, unreadCount: 0 } : c))
         );
+        clearTabUnread(conversationId);
       } catch (err) {
         toast.error('Unable to load messages', err.message);
       } finally {
         if (!forceRefresh) setLoadingMessages(false);
       }
     },
-    [demoMode, toast, updateCacheForConversation]
+    [demoMode, toast, updateCacheForConversation, clearTabUnread]
   );
 
   const loadOlderMessages = useCallback(async () => {
@@ -517,15 +580,16 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
 
     const handleConversationUpdated = ({ conversation }) => {
       if (!conversation?._id) return;
+      const normalized = isChatCurrentlyVisible(conversation._id)
+        ? { ...conversation, unreadCount: 0 }
+        : conversation;
       setConversations((prev) => {
-        const normalized = isChatCurrentlyVisible(conversation._id)
-          ? { ...conversation, unreadCount: 0 }
-          : conversation;
         const remaining = prev.filter((c) => c._id !== conversation._id);
         return [normalized, ...remaining].sort(
           (a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt)
         );
       });
+      syncConversations([normalized]);
     };
 
     const applyDeliveredReceipt = (msgList, recipientId, messageIds, deliveredAt) => {
@@ -667,6 +731,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       setUserSearchResults((prev) =>
         prev.map((u) => patchUserPresence(u, userId, isOnline, lastSeenAt))
       );
+      patchTabPresence(userId, isOnline, lastSeenAt);
     };
 
     const handleFriendUpdate = (payload) => {
@@ -698,7 +763,15 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       expiryTimers.forEach((timer) => clearTimeout(timer));
       expiryTimers.clear();
     };
-  }, [demoMode, socket, currentUser?._id, loadFriendsAndRequests, updateCacheForConversation]);
+  }, [
+    demoMode,
+    socket,
+    currentUser?._id,
+    loadFriendsAndRequests,
+    updateCacheForConversation,
+    syncConversations,
+    patchTabPresence,
+  ]);
 
   // Debounced user search with monotonic request guard
   const executeUserSearch = useCallback(
@@ -782,7 +855,9 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
 
   const handleSelectConversation = useCallback(
     (conv) => {
-      setActiveConversationId(conv._id);
+      if (!conv?._id) return;
+      openTab(conv);
+      clearTabUnread(conv._id);
       setMobileView('chat');
 
       if (demoMode) {
@@ -792,10 +867,106 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
             c._id === conv._id ? { ...c, unreadCount: 0 } : c
           ),
         }));
+        return;
+      }
+
+      setConversations((prev) =>
+        prev.map((c) => (c._id === conv._id ? { ...c, unreadCount: 0 } : c))
+      );
+
+      if (conv.unreadCount > 0) {
+        if (socket && isConnected) {
+          socket.emit('message:read', { conversationId: conv._id });
+        } else {
+          markConversationRead(conv._id).catch(() => {});
+        }
       }
     },
-    [demoMode]
+    [demoMode, openTab, clearTabUnread, socket, isConnected]
   );
+
+  const handleSelectTab = useCallback(
+    (tabId) => {
+      if (!tabId) return;
+      switchTab(tabId);
+      clearTabUnread(tabId);
+      setMobileView('chat');
+
+      if (demoMode) {
+        setDemoState((prev) => ({
+          ...prev,
+          conversations: prev.conversations.map((c) =>
+            c._id === tabId ? { ...c, unreadCount: 0 } : c
+          ),
+        }));
+        return;
+      }
+
+      const targetConv = conversations.find((c) => c._id === tabId);
+      const hadUnread =
+        (targetConv?.unreadCount || 0) > 0 || (tabMetaById[tabId]?.unreadCount || 0) > 0;
+
+      setConversations((prev) =>
+        prev.map((c) => (c._id === tabId ? { ...c, unreadCount: 0 } : c))
+      );
+
+      if (hadUnread) {
+        if (socket && isConnected) {
+          socket.emit('message:read', { conversationId: tabId });
+        } else {
+          markConversationRead(tabId).catch(() => {});
+        }
+      }
+    },
+    [demoMode, switchTab, clearTabUnread, conversations, tabMetaById, socket, isConnected]
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId) => {
+      closeTab(tabId);
+    },
+    [closeTab]
+  );
+
+  // Open conversation tab when user clicks a live notification toast
+  useEffect(() => {
+    if (demoMode || !pendingConversationRequest?.conversationId) return;
+    const targetId = pendingConversationRequest.conversationId;
+    const existing = conversations.find((c) => c._id === targetId);
+
+    if (existing) {
+      handleSelectConversation(existing);
+      setActiveTab('chats');
+      clearPendingConversationRequest();
+      return;
+    }
+
+    if (conversationsHydrated) {
+      fetchConversations()
+        .then((res) => {
+          const list = res.data?.conversations || [];
+          setConversations(list);
+          syncConversations(list);
+          const found = list.find((c) => c._id === targetId);
+          if (found) {
+            handleSelectConversation(found);
+            setActiveTab('chats');
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          clearPendingConversationRequest();
+        });
+    }
+  }, [
+    demoMode,
+    pendingConversationRequest,
+    conversations,
+    conversationsHydrated,
+    handleSelectConversation,
+    clearPendingConversationRequest,
+    syncConversations,
+  ]);
 
   const handleStartChat = useCallback(
     async (person) => {
@@ -828,7 +999,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
             [newConv._id]: [],
           },
         }));
-        setActiveConversationId(newConv._id);
+        openTab(newConv);
         setActiveTab('chats');
         setMobileView('chat');
         toast.info(`Opened chat with ${person.name}`);
@@ -844,7 +1015,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
             const exists = prev.some((c) => c._id === conv._id);
             return exists ? prev : [conv, ...prev];
           });
-          setActiveConversationId(conv._id);
+          openTab(conv);
           setActiveTab('chats');
           setMobileView('chat');
         }
@@ -854,14 +1025,15 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         setBusyKey('');
       }
     },
-    [demoMode, demoState, handleSelectConversation, toast]
+    [demoMode, demoState, handleSelectConversation, openTab, toast]
   );
 
   const handleTypingChange = useCallback(
-    (isTyping) => {
-      if (demoMode || !socket || !isConnected || !activeConversationId) return;
+    (isTyping, targetConvId) => {
+      const convId = targetConvId || activeConversationId;
+      if (demoMode || !socket || !isConnected || !convId) return;
       socket.emit(isTyping ? 'typing:start' : 'typing:stop', {
-        conversationId: activeConversationId,
+        conversationId: convId,
       });
     },
     [demoMode, socket, isConnected, activeConversationId]
@@ -927,6 +1099,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
             };
 
             setDemoState((prev) => {
+              const isCurrentlyViewing = activeConversationIdRef.current === targetConvId;
               const updatedMsgs = [
                 ...(prev.messagesByConversation[targetConvId] || []),
                 peerReply,
@@ -934,7 +1107,12 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
               const updatedConvs = prev.conversations
                 .map((c) =>
                   c._id === targetConvId
-                    ? { ...c, lastMessage: peerReply, lastMessageAt: peerReply.createdAt }
+                    ? {
+                        ...c,
+                        lastMessage: peerReply,
+                        lastMessageAt: peerReply.createdAt,
+                        unreadCount: isCurrentlyViewing ? 0 : (c.unreadCount || 0) + 1,
+                      }
                     : c
                 )
                 .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
@@ -997,7 +1175,9 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         }
 
         if (saved) {
-          setMessages((prev) => mergeUniqueMessage(prev, saved));
+          if (activeConversationIdRef.current === targetConv._id) {
+            setMessages((prev) => mergeUniqueMessage(prev, saved));
+          }
           updateCacheForConversation(targetConv._id, (prev) => {
             const nextMsgs = mergeUniqueMessage(prev.messages, saved);
             return {
@@ -1023,7 +1203,9 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         }
         return true;
       } catch (err) {
-        setMessages((prev) => prev.filter((m) => m._id !== tempId));
+        if (activeConversationIdRef.current === targetConv._id) {
+          setMessages((prev) => prev.filter((m) => m._id !== tempId));
+        }
         toast.error('Failed to send message', err.message);
         return false;
       } finally {
@@ -1142,7 +1324,13 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         uploadError: null,
       };
 
-      setMessages((prev) => mergeUniqueMessage(prev, optimisticMsg));
+      if (activeConversationIdRef.current === targetConv._id) {
+        setMessages((prev) => mergeUniqueMessage(prev, optimisticMsg));
+      }
+      updateCacheForConversation(targetConv._id, (prev) => ({
+        ...prev,
+        messages: mergeUniqueMessage(prev.messages, optimisticMsg),
+      }));
       failedMediaRef.current.set(tempId, {
         file,
         mediaKind,
@@ -1159,11 +1347,13 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
           replyTo: replyToId,
           clientMessageId,
           onUploadProgress: (percent) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m._id === tempId ? { ...m, uploadProgress: percent } : m
-              )
-            );
+            if (activeConversationIdRef.current === targetConv._id) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m._id === tempId ? { ...m, uploadProgress: percent } : m
+                )
+              );
+            }
           },
         });
 
@@ -1174,7 +1364,9 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         }
 
         if (saved) {
-          setMessages((prev) => mergeUniqueMessage(prev, saved));
+          if (activeConversationIdRef.current === targetConv._id) {
+            setMessages((prev) => mergeUniqueMessage(prev, saved));
+          }
           updateCacheForConversation(targetConv._id, (prev) => {
             const nextMsgs = mergeUniqueMessage(prev.messages, saved);
             return {
@@ -1201,13 +1393,19 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
         return true;
       } catch (err) {
         const errorMessage = err?.message || 'Media upload failed. Please retry.';
-        setMessages((prev) =>
-          prev.map((m) =>
+        const patchFailed = (list) =>
+          list.map((m) =>
             m._id === tempId
               ? { ...m, pending: false, uploadProgress: undefined, uploadError: errorMessage }
               : m
-          )
-        );
+          );
+        if (activeConversationIdRef.current === targetConv._id) {
+          setMessages(patchFailed);
+        }
+        updateCacheForConversation(targetConv._id, (prev) => ({
+          ...prev,
+          messages: patchFailed(prev.messages),
+        }));
         toast.error('Upload failed', errorMessage);
         return false;
       }
@@ -1447,6 +1645,8 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
     () => executeUserSearch(userSearchQuery),
     [executeUserSearch, userSearchQuery]
   );
+  const handleOpenNewTabModal = useCallback(() => setNewTabModalOpen(true), []);
+  const handleCloseNewTabModal = useCallback(() => setNewTabModalOpen(false), []);
   const handleRefreshMessages = useCallback(() => {
     if (demoMode) {
       toast.info('Demo messages are up to date');
@@ -1461,7 +1661,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   );
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[#EFF6FF] text-slate-900">
+    <div className="flex h-dvh w-full overflow-hidden bg-[#EFF6FF] text-slate-900 dark:bg-[#090D16] dark:text-slate-100">
       <div
         className={`${
           mobileView === 'sidebar' ? 'flex' : 'hidden'
@@ -1505,35 +1705,72 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       <div
         className={`${
           mobileView === 'chat' ? 'flex' : 'hidden'
-        } h-full min-w-0 flex-1 md:flex`}
+        } h-full min-w-0 flex-1 flex-col md:flex`}
       >
-        <ChatWindow
-          currentUser={currentUser}
-          conversation={activeConversation}
-          messages={displayedMessages}
-          loadingMessages={loadingMessages}
-          hasMoreMessages={!demoMode && hasMoreMessages}
-          loadingOlderMessages={loadingOlderMessages}
-          sendingMessage={sendingMessage}
-          isDemo={demoMode}
-          connectionStatus={connectionStatus}
-          typingUsers={activeTypingUsers}
-          onTypingChange={handleTypingChange}
-          onBack={handleBackToSidebar}
-          onRefreshMessages={handleRefreshMessages}
-          onLoadOlderMessages={loadOlderMessages}
-          onSendMessage={handleSendMessage}
-          onSendMedia={handleSendMedia}
-          onRetryMediaUpload={handleRetryMediaUpload}
-          onDismissFailedMessage={handleDismissFailedMessage}
-          onMediaError={handleMediaError}
-          conversationsCount={displayedConversations.length}
-          friendsCount={displayedFriends.length}
-          incomingCount={displayedIncoming.length}
-          onOpenFriends={handleOpenFriends}
-          onOpenDiscover={handleOpenDiscover}
+        <ConversationTabBar
+          openTabIds={openTabIds}
+          activeTabId={activeConversationId}
+          tabMetaById={tabMetaById}
+          onSelectTab={handleSelectTab}
+          onCloseTab={handleCloseTab}
+          onOpenNewTab={handleOpenNewTabModal}
+          onBackToSidebar={handleBackToSidebar}
         />
+
+        <div className="flex min-h-0 flex-1 flex-col">
+          <ChatWindow
+            currentUser={currentUser}
+            conversation={activeConversation}
+            messages={displayedMessages}
+            loadingMessages={loadingMessages}
+            hasMoreMessages={!demoMode && hasMoreMessages}
+            loadingOlderMessages={loadingOlderMessages}
+            sendingMessage={sendingMessage}
+            isDemo={demoMode}
+            connectionStatus={connectionStatus}
+            typingUsers={activeTypingUsers}
+            onTypingChange={handleTypingChange}
+            onBack={handleBackToSidebar}
+            onRefreshMessages={handleRefreshMessages}
+            onLoadOlderMessages={loadOlderMessages}
+            onSendMessage={handleSendMessage}
+            onSendMedia={handleSendMedia}
+            onRetryMediaUpload={handleRetryMediaUpload}
+            onDismissFailedMessage={handleDismissFailedMessage}
+            onMediaError={handleMediaError}
+            tabDraft={activeConversationId ? draftsByTab[activeConversationId] || '' : ''}
+            onTabDraftChange={setTabDraft}
+            tabReplyTo={activeConversationId ? replyToByTab[activeConversationId] || null : null}
+            onTabReplyToChange={setTabReplyTo}
+            tabStagedMedia={
+              activeConversationId ? stagedMediaByTab[activeConversationId] || null : null
+            }
+            onTabStagedMediaChange={setTabStagedMedia}
+            savedScrollState={
+              activeConversationId ? getTabScrollState(activeConversationId) : null
+            }
+            onSaveScrollState={setTabScrollState}
+            onOpenNewTab={handleOpenNewTabModal}
+            conversationsCount={displayedConversations.length}
+            friendsCount={displayedFriends.length}
+            incomingCount={displayedIncoming.length}
+            onOpenFriends={handleOpenFriends}
+            onOpenDiscover={handleOpenDiscover}
+          />
+        </div>
       </div>
+
+      <NewTabModal
+        open={newTabModalOpen}
+        friends={displayedFriends}
+        conversations={displayedConversations}
+        openTabIds={openTabIds}
+        busyKey={busyKey}
+        onClose={handleCloseNewTabModal}
+        onSelectFriend={handleStartChat}
+        onSelectConversation={handleSelectConversation}
+        onOpenDiscover={handleOpenDiscover}
+      />
 
       <ProfileModal
         open={profileModalOpen}

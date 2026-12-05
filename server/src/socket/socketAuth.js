@@ -1,25 +1,5 @@
-import env from '../config/env.js';
-import User from '../models/User.model.js';
-import { verifyAuthToken } from '../utils/jwt.js';
-
-const parseCookieHeader = (cookieHeader = '') => {
-  const cookies = {};
-  if (!cookieHeader) return cookies;
-
-  for (const part of cookieHeader.split(';')) {
-    const eqIdx = part.indexOf('=');
-    if (eqIdx === -1) continue;
-    const key = part.slice(0, eqIdx).trim();
-    const rawValue = part.slice(eqIdx + 1).trim();
-    if (!key) continue;
-    try {
-      cookies[key] = decodeURIComponent(rawValue);
-    } catch {
-      cookies[key] = rawValue;
-    }
-  }
-  return cookies;
-};
+import { Session, User } from '../models/index.js';
+import { verifyAccessToken } from '../utils/jwt.js';
 
 const extractSocketToken = (socket) => {
   const authToken = socket.handshake.auth?.token;
@@ -29,19 +9,18 @@ const extractSocketToken = (socket) => {
 
   const authHeader = socket.handshake.headers?.authorization;
   if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
-  }
-
-  const cookies = parseCookieHeader(socket.handshake.headers?.cookie);
-  if (cookies[env.jwtCookieName]) {
-    return cookies[env.jwtCookieName];
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) {
+      return bearer;
+    }
   }
 
   return null;
 };
 
 /**
- * Authenticates incoming Socket.IO connections using the JWT cookie or Bearer/auth token.
+ * Authenticates incoming Socket.IO connections using the in-memory JWT access token
+ * and verifies that the underlying server session is still active.
  */
 export const socketAuthMiddleware = async (socket, next) => {
   try {
@@ -52,7 +31,7 @@ export const socketAuthMiddleware = async (socket, next) => {
 
     let decoded;
     try {
-      decoded = verifyAuthToken(token);
+      decoded = verifyAccessToken(token);
     } catch (error) {
       if (error.name === 'TokenExpiredError') {
         return next(new Error('TOKEN_EXPIRED'));
@@ -60,13 +39,27 @@ export const socketAuthMiddleware = async (socket, next) => {
       return next(new Error('INVALID_TOKEN'));
     }
 
-    const user = await User.findById(decoded.sub);
+    const [user, session] = await Promise.all([
+      User.findById(decoded.sub),
+      Session.findById(decoded.sid).select('_id user revokedAt expiresAt').lean(),
+    ]);
+
     if (!user) {
       return next(new Error('USER_NOT_FOUND'));
     }
 
+    if (
+      !session ||
+      session.user?.toString() !== user._id.toString() ||
+      session.revokedAt ||
+      session.expiresAt <= new Date()
+    ) {
+      return next(new Error('SESSION_REVOKED'));
+    }
+
     socket.user = user;
     socket.userId = user._id.toString();
+    socket.sessionId = session._id.toString();
     return next();
   } catch (error) {
     return next(error);

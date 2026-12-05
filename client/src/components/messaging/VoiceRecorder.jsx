@@ -155,22 +155,24 @@ const VoiceRecorder = ({ disabled = false, onRecorded, onError, onRecordingState
 
   if (isRecording) {
     return (
-      <div className="flex flex-1 items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 px-3.5 py-2">
-        <div className="flex items-center gap-2.5">
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
-          <span className="text-xs font-semibold text-rose-700">Recording voice note</span>
-          <span className="font-mono text-xs font-semibold text-rose-600 tabular-nums">
+      <div className="flex flex-1 items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50/90 px-3 py-2 sm:gap-3 sm:px-3.5 dark:border-rose-500/30 dark:bg-rose-500/15">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-rose-500" />
+          <span className="truncate text-xs font-semibold text-rose-700 dark:text-rose-300">
+            Recording voice note
+          </span>
+          <span className="shrink-0 font-mono text-xs font-semibold text-rose-600 tabular-nums dark:text-rose-300">
             {formatRecordingTime(elapsedSeconds)}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={cancelRecording}
             aria-label="Discard voice recording"
             title="Discard recording"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-rose-600 transition hover:bg-rose-100"
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-rose-600 transition hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-500/20"
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -179,7 +181,7 @@ const VoiceRecorder = ({ disabled = false, onRecorded, onError, onRecordingState
             onClick={stopAndAttach}
             aria-label="Finish voice recording"
             title="Stop and preview"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700"
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-700"
           >
             <Square className="h-3 w-3 fill-current" />
             Done
@@ -196,7 +198,7 @@ const VoiceRecorder = ({ disabled = false, onRecorded, onError, onRecordingState
       onClick={startRecording}
       aria-label="Record voice message"
       title="Record voice note"
-      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-sky-200 bg-sky-50/70 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-sky-200 bg-sky-50/70 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-11 sm:w-11 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-sky-400"
     >
       <Mic className="h-5 w-5" />
     </button>

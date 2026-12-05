@@ -11,6 +11,9 @@ import errorHandler from './middleware/error.middleware.js';
 
 const app = express();
 
+// Trust first proxy when deployed behind TLS-terminating load balancers
+app.set('trust proxy', 1);
+
 // Security and cross-origin middleware
 app.use(
   helmet({

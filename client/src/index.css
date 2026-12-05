@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-display: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
@@ -17,10 +19,17 @@
     font-family: var(--font-sans);
     background-color: #eff6ff;
     color: #0f172a;
+    overflow-x: hidden;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  html.dark body {
+    background-color: #090d16;
+    color: #f1f5f9;
   }
 }
 
-/* Subtle Telegram/WhatsApp-inspired airy light-blue chat backdrop */
+/* Subtle messaging workspace backdrops */
 .ps-chat-canvas {
   background-color: #f3f9ff;
   background-image:
@@ -30,7 +39,28 @@
   background-position: 0 0, 14px 14px;
 }
 
-/* Custom sleek sky-tinted scrollbars */
+html.dark .ps-chat-canvas {
+  background-color: #0b1120;
+  background-image:
+    radial-gradient(rgba(56, 189, 248, 0.08) 1.2px, transparent 1.2px),
+    radial-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+}
+
+.ps-auth-backdrop {
+  background-color: #eff6ff;
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(14, 165, 233, 0.14), transparent 42%),
+    radial-gradient(circle at 85% 80%, rgba(56, 189, 248, 0.12), transparent 45%);
+}
+
+html.dark .ps-auth-backdrop {
+  background-color: #090d16;
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(14, 165, 233, 0.14), transparent 42%),
+    radial-gradient(circle at 85% 80%, rgba(59, 130, 246, 0.1), transparent 45%);
+}
+
+/* Sleek scrollbars for light and dark themes */
 .ps-scroll {
   scrollbar-width: thin;
   scrollbar-color: #bae6fd transparent;
@@ -54,6 +84,18 @@
   background-color: #7dd3fc;
 }
 
+html.dark .ps-scroll {
+  scrollbar-color: #334155 transparent;
+}
+
+html.dark .ps-scroll::-webkit-scrollbar-thumb {
+  background-color: #334155;
+}
+
+html.dark .ps-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #475569;
+}
+
 @keyframes ps-toast-in {
   from {
     opacity: 0;
@@ -66,5 +108,5 @@
 }
 
 .animate-ps-toast {
-  animation: ps-toast-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: ps-toast-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
