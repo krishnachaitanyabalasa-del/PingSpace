@@ -247,9 +247,9 @@ const MessageComposer = memo(
     const canSubmit = (Boolean(draft.trim()) || Boolean(stagedMedia)) && !sendingMessage;
 
     return (
-      <div className="relative border-t border-sky-200/80 bg-white/95 px-2.5 py-2.5 backdrop-blur-md sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-900/95">
+      <div className="relative border-t border-sky-200/80 bg-white/95 px-2.5 py-2 backdrop-blur-md sm:px-4 sm:py-2.5 dark:border-slate-800 dark:bg-slate-900/95">
         {showEmojiPicker && (
-          <div className="absolute bottom-full left-2.5 z-30 mb-2 sm:left-5">
+          <div className="absolute bottom-full left-2.5 z-30 mb-2 sm:left-4">
             <Suspense fallback={<EmojiFallback />}>
               <EmojiPicker
                 onSelect={handleInsertEmoji}
@@ -260,7 +260,7 @@ const MessageComposer = memo(
         )}
 
         {replyTo && (
-          <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/90 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800/90">
+          <div className="mb-2 flex w-full items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/90 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800/90">
             <div className="min-w-0 border-l-2 border-sky-600 pl-2.5 dark:border-sky-400">
               <p className="font-semibold text-sky-800 dark:text-sky-300">
                 Replying to {replyTo.sender?.name || 'Message'}
@@ -288,7 +288,7 @@ const MessageComposer = memo(
         )}
 
         {stagedMedia && (
-          <div className="mx-auto mb-2.5 flex max-w-3xl items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/80 p-2.5 dark:border-slate-700 dark:bg-slate-800/80">
+          <div className="mb-2.5 flex w-full items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/80 p-2.5 dark:border-slate-700 dark:bg-slate-800/80">
             <div className="flex min-w-0 items-center gap-3">
               {stagedMedia.mediaKind === 'image' && (
                 <img
@@ -329,7 +329,7 @@ const MessageComposer = memo(
           </div>
         )}
 
-        <form onSubmit={handleFormSubmit} className="mx-auto flex max-w-3xl items-end gap-1.5 sm:gap-2">
+        <form onSubmit={handleFormSubmit} className="flex w-full items-end gap-1.5 sm:gap-2">
           <input
             ref={fileInputRef}
             type="file"

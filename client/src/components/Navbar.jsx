@@ -19,7 +19,7 @@ const Navbar = () => {
   const handleLogout = async () => {
     await logout();
     toast.info('Signed out of PingSpace');
-    navigate('/login');
+    navigate('/login', { state: { signedOut: true } });
   };
 
   return (

@@ -41,9 +41,10 @@ const AppRoutes = () => (
       />
       <Route path="/demo" element={<MessagingDashboard demoMode />} />
 
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
+
       <Route element={<MainLayout />}>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
         <Route path="/status" element={<HomePage />} />
         <Route
           path="/profile"

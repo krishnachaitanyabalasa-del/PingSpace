@@ -34,6 +34,36 @@ import { useTabs } from '@/hooks/useTabs';
 import { useToast } from '@/hooks/useToast';
 
 const PAGE_SIZE = 30;
+const SIDEBAR_MIN_WIDTH = 260;
+const SIDEBAR_MAX_WIDTH = 520;
+const SIDEBAR_DEFAULT_WIDTH = 340;
+const CHAT_MIN_WIDTH = 360;
+const SIDEBAR_WIDTH_STORAGE_KEY = 'pingspace_sidebar_width';
+
+const getSidebarMaxWidth = () => {
+  if (typeof window === 'undefined') return SIDEBAR_MAX_WIDTH;
+  return Math.max(
+    SIDEBAR_MIN_WIDTH,
+    Math.min(SIDEBAR_MAX_WIDTH, window.innerWidth - CHAT_MIN_WIDTH)
+  );
+};
+
+const clampSidebarWidth = (width) => {
+  const numeric = Number(width);
+  if (!Number.isFinite(numeric)) return SIDEBAR_DEFAULT_WIDTH;
+  return Math.round(Math.min(getSidebarMaxWidth(), Math.max(SIDEBAR_MIN_WIDTH, numeric)));
+};
+
+const readSavedSidebarWidth = () => {
+  if (typeof window === 'undefined') return SIDEBAR_DEFAULT_WIDTH;
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    if (!raw) return SIDEBAR_DEFAULT_WIDTH;
+    return clampSidebarWidth(raw);
+  } catch {
+    return SIDEBAR_DEFAULT_WIDTH;
+  }
+};
 
 const createClientMessageId = () =>
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -116,6 +146,8 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
 
   const [activeTab, setActiveTab] = useState(initialTab);
   const [mobileView, setMobileView] = useState('sidebar');
+  const [sidebarWidth, setSidebarWidth] = useState(readSavedSidebarWidth);
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [newTabModalOpen, setNewTabModalOpen] = useState(false);
 
@@ -156,6 +188,94 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
   const inFlightConversationsRef = useRef(false);
   const inFlightFriendsRef = useRef(false);
   const searchSeqRef = useRef(0);
+  const sidebarWidthRef = useRef(sidebarWidth);
+  const resizeCleanupRef = useRef(null);
+
+  useEffect(() => {
+    sidebarWidthRef.current = sidebarWidth;
+    try {
+      window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      setSidebarWidth((prev) => clampSidebarWidth(prev));
+    };
+    window.addEventListener('resize', handleWindowResize);
+    return () => {
+      window.removeEventListener('resize', handleWindowResize);
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
+  const handleSidebarResizeStart = useCallback((event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+
+    resizeCleanupRef.current?.();
+
+    const startX = event.clientX;
+    const startWidth = sidebarWidthRef.current;
+    let rafId = null;
+
+    setIsResizingSidebar(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const handlePointerMove = (moveEvent) => {
+      const nextWidth = clampSidebarWidth(startWidth + (moveEvent.clientX - startX));
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      rafId = requestAnimationFrame(() => {
+        setSidebarWidth(nextWidth);
+      });
+    };
+
+    const stopResizing = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResizing);
+      window.removeEventListener('pointercancel', stopResizing);
+      setIsResizingSidebar(false);
+      resizeCleanupRef.current = null;
+    };
+
+    resizeCleanupRef.current = stopResizing;
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResizing);
+    window.addEventListener('pointercancel', stopResizing);
+  }, []);
+
+  const handleSidebarResizeReset = useCallback(() => {
+    setSidebarWidth(clampSidebarWidth(SIDEBAR_DEFAULT_WIDTH));
+  }, []);
+
+  const handleSidebarResizeKeyDown = useCallback((event) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setSidebarWidth((prev) => clampSidebarWidth(prev - 16));
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setSidebarWidth((prev) => clampSidebarWidth(prev + 16));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setSidebarWidth(SIDEBAR_MIN_WIDTH);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setSidebarWidth(getSidebarMaxWidth());
+    }
+  }, []);
 
   const demoInitTabsRef = useRef(false);
   const tabScope = demoMode ? 'demo' : authUser?._id?.toString() || null;
@@ -1627,7 +1747,7 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
 
     await logout();
     toast.info('Signed out of PingSpace');
-    navigate('/login');
+    navigate('/login', { state: { signedOut: true } });
   }, [demoMode, logout, navigate, toast]);
 
   const handleOpenProfile = useCallback(() => setProfileModalOpen(true), []);
@@ -1665,12 +1785,19 @@ const MessagingDashboard = ({ demoMode = false, initialTab = 'chats' }) => {
       <div
         className={`${
           mobileView === 'sidebar' ? 'flex' : 'hidden'
-        } h-full w-full md:flex md:w-auto`}
+        } h-full w-full shrink-0 md:flex md:w-auto`}
       >
         <Sidebar
           user={currentUser}
           isDemo={demoMode}
           connectionStatus={connectionStatus}
+          width={sidebarWidth}
+          minWidth={SIDEBAR_MIN_WIDTH}
+          maxWidth={getSidebarMaxWidth()}
+          isResizing={isResizingSidebar}
+          onResizeStart={handleSidebarResizeStart}
+          onResizeReset={handleSidebarResizeReset}
+          onResizeKeyDown={handleSidebarResizeKeyDown}
           activeTab={activeTab}
           onTabChange={setActiveTab}
           onOpenProfile={handleOpenProfile}

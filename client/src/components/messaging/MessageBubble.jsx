@@ -48,7 +48,7 @@ const MessageBubble = memo(
     message,
     isOwn,
     isFirstInGroup,
-    isLastInGroup,
+    isLastInGroup: _isLastInGroup,
     peerId,
     onReply,
     onRetryUpload,
@@ -64,9 +64,13 @@ const MessageBubble = memo(
   const readByPeer = isOwn && hasUserReceipt(message.readBy, peerId);
   const deliveredToPeer = isOwn && (readByPeer || hasUserReceipt(message.deliveredTo, peerId));
 
-  const bubbleRadius = isOwn
-    ? `rounded-2xl rounded-tr-md ${isLastInGroup ? 'rounded-br-xs' : 'rounded-br-md'}`
-    : `rounded-2xl rounded-tl-md ${isLastInGroup ? 'rounded-bl-xs' : 'rounded-bl-md'}`;
+  const bubbleRadius = isFirstInGroup
+    ? isOwn
+      ? 'rounded-xl rounded-tr-none'
+      : 'rounded-xl rounded-tl-none'
+    : 'rounded-xl';
+
+  const inlineMetaInText = hasText && !emojiOnly && !message.uploadError;
 
   const receiptTitle = message.uploadError
     ? 'Upload failed'
@@ -78,12 +82,31 @@ const MessageBubble = memo(
           ? 'Delivered'
           : 'Sent';
 
+  const metaBadge = (
+    <>
+      <span>{formatMessageTime(message.createdAt)}</span>
+      {isOwn && !message.uploadError && (
+        <span className="inline-flex items-center" title={receiptTitle}>
+          {message.pending ? (
+            <Check className="h-3 w-3 opacity-60" />
+          ) : readByPeer ? (
+            <CheckCheck className="h-3.5 w-3.5 text-cyan-200" />
+          ) : deliveredToPeer ? (
+            <CheckCheck className="h-3.5 w-3.5 text-sky-200" />
+          ) : (
+            <CheckCheck className="h-3.5 w-3.5 opacity-60" />
+          )}
+        </span>
+      )}
+    </>
+  );
+
   return (
     <>
       <div
         className={`group flex items-end gap-1.5 ${
           isOwn ? 'justify-end' : 'justify-start'
-        } ${isFirstInGroup ? 'mt-3' : 'mt-0.5'}`}
+        } ${isFirstInGroup ? 'mt-2.5' : 'mt-[3px]'}`}
       >
         {isOwn && onReply && !message.pending && !message.uploadError && (
           <button
@@ -98,7 +121,7 @@ const MessageBubble = memo(
         )}
 
         <div
-          className={`relative max-w-[85%] px-3.5 py-2 sm:max-w-[72%] lg:max-w-[64%] ${bubbleRadius} ${
+          className={`relative min-w-0 max-w-[85%] px-3 py-1.5 sm:max-w-[72%] lg:max-w-[60%] ${bubbleRadius} ${
             message.uploadError
               ? 'border border-rose-300 bg-rose-50 text-slate-900 shadow-xs dark:border-rose-500/40 dark:bg-rose-950/60 dark:text-rose-100'
               : isOwn
@@ -106,6 +129,20 @@ const MessageBubble = memo(
                 : 'border border-sky-100 bg-white text-slate-800 shadow-xs shadow-sky-900/5 dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-100 dark:shadow-black/30'
           }`}
         >
+          {isFirstInGroup && !message.uploadError && (
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute top-0 h-2.5 w-2 ${
+                isOwn
+                  ? '-right-[7px] text-[#0369A1] dark:text-sky-600'
+                  : '-left-[7px] text-white dark:text-slate-800'
+              }`}
+            >
+              <svg viewBox="0 0 8 10" className="h-full w-full fill-current">
+                {isOwn ? <path d="M0 0 H8 L0 10 Z" /> : <path d="M8 0 H0 L8 10 Z" />}
+              </svg>
+            </span>
+          )}
           {message.replyTo && (
             <div
               className={`mb-1.5 rounded-xl border-l-2 px-2.5 py-1.5 text-xs ${
@@ -123,7 +160,7 @@ const MessageBubble = memo(
               >
                 {message.replyTo.sender?.name || 'Message'}
               </p>
-              <p className="line-clamp-1 opacity-90">
+              <p className="line-clamp-1 [overflow-wrap:anywhere] opacity-90">
                 {message.replyTo.content ||
                   (message.replyTo.messageType === 'image'
                     ? '📷 Photo'
@@ -291,38 +328,36 @@ const MessageBubble = memo(
 
           {hasText && (
             <p
-              className={`${hasAttachments ? 'mt-1.5' : ''} break-words whitespace-pre-wrap ${
-                emojiOnly ? 'py-0.5 text-3xl leading-none' : 'text-[14px] leading-relaxed'
+              className={`${hasAttachments ? 'mt-1.5' : ''} flow-root break-words [overflow-wrap:anywhere] whitespace-pre-wrap ${
+                emojiOnly ? 'py-0.5 text-3xl leading-none' : 'text-[14px] leading-[1.45]'
               }`}
             >
               {message.content}
+              {inlineMetaInText && (
+                <span
+                  className={`float-right mt-[5px] -mb-0.5 ml-2.5 inline-flex items-center gap-1 text-[10px] leading-none tabular-nums select-none ${
+                    isOwn ? 'text-sky-100/90' : 'text-slate-400'
+                  }`}
+                >
+                  {metaBadge}
+                </span>
+              )}
             </p>
           )}
 
-          <div
-            className={`mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums ${
-              message.uploadError
-                ? 'text-rose-600 dark:text-rose-300'
-                : isOwn
-                  ? 'text-sky-100/90'
-                  : 'text-slate-400'
-            }`}
-          >
-            <span>{formatMessageTime(message.createdAt)}</span>
-            {isOwn && !message.uploadError && (
-              <span className="inline-flex items-center" title={receiptTitle}>
-                {message.pending ? (
-                  <Check className="h-3 w-3 opacity-60" />
-                ) : readByPeer ? (
-                  <CheckCheck className="h-3.5 w-3.5 text-cyan-200" />
-                ) : deliveredToPeer ? (
-                  <CheckCheck className="h-3.5 w-3.5 text-sky-200" />
-                ) : (
-                  <CheckCheck className="h-3.5 w-3.5 opacity-60" />
-                )}
-              </span>
-            )}
-          </div>
+          {!inlineMetaInText && (
+            <div
+              className={`mt-1 flex items-center justify-end gap-1 text-[10px] leading-none tabular-nums select-none ${
+                message.uploadError
+                  ? 'text-rose-600 dark:text-rose-300'
+                  : isOwn
+                    ? 'text-sky-100/90'
+                    : 'text-slate-400'
+              }`}
+            >
+              {metaBadge}
+            </div>
+          )}
         </div>
 
         {!isOwn && onReply && (

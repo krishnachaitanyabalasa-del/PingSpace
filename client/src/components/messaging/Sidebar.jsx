@@ -32,6 +32,13 @@ const Sidebar = memo(
     user,
     isDemo,
     connectionStatus = 'connected',
+    width = 340,
+    minWidth = 260,
+    maxWidth = 520,
+    isResizing = false,
+    onResizeStart,
+    onResizeReset,
+    onResizeKeyDown,
     activeTab,
     onTabChange,
     onOpenProfile,
@@ -100,7 +107,8 @@ const Sidebar = memo(
   return (
     <aside
       aria-label="Messaging sidebar"
-      className="flex h-full w-full shrink-0 flex-col border-r border-sky-200/80 bg-white md:w-[310px] lg:w-[360px] xl:w-[390px] dark:border-slate-800 dark:bg-slate-900"
+      style={{ '--ps-sidebar-width': `${width}px` }}
+      className="relative flex h-full w-full shrink-0 flex-col border-r border-sky-200/80 bg-white md:w-[var(--ps-sidebar-width)] dark:border-slate-800 dark:bg-slate-900"
     >
       {/* Top User Profile & Brand Header */}
       <div className="border-b border-sky-100 bg-gradient-to-b from-sky-50/90 to-white px-3.5 pt-3.5 pb-3 sm:px-4 dark:border-slate-800 dark:from-slate-900 dark:to-slate-900">
@@ -325,6 +333,32 @@ const Sidebar = memo(
           />
         )}
       </div>
+
+      {/* Desktop Drag Resize Handle */}
+      {onResizeStart && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuemin={minWidth}
+          aria-valuemax={maxWidth}
+          aria-valuenow={width}
+          title="Drag to resize sidebar (double-click to reset)"
+          onPointerDown={onResizeStart}
+          onDoubleClick={onResizeReset}
+          onKeyDown={onResizeKeyDown}
+          className="group absolute top-0 -right-1.5 z-30 hidden h-full w-3 cursor-col-resize items-center justify-center focus:outline-none md:flex"
+        >
+          <span
+            className={`h-full w-0.5 transition-colors duration-150 ${
+              isResizing
+                ? 'bg-sky-500 dark:bg-sky-400'
+                : 'bg-transparent group-hover:bg-sky-400/80 group-focus-visible:bg-sky-500 dark:group-hover:bg-sky-500/70'
+            }`}
+          />
+        </div>
+      )}
     </aside>
   );
 });

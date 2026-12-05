@@ -32,6 +32,21 @@ import { formatDateDivider, formatPresence } from '@/utils/formatters';
 const QUICK_GREETINGS = ['👋 Hey there!', "How's it going?", 'Got a quick minute?'];
 const GROUP_WINDOW_MS = 3 * 60 * 1000;
 
+const ChatWatermark = () => (
+  <div
+    aria-hidden="true"
+    className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden select-none"
+  >
+    <img
+      src="/pingspace-logo.png"
+      alt=""
+      decoding="async"
+      draggable={false}
+      className="h-auto w-64 max-h-[70%] max-w-[70%] object-contain opacity-[0.05] sm:w-80 md:w-96 lg:w-[28rem] xl:w-[32rem] dark:opacity-[0.045]"
+    />
+  </div>
+);
+
 const ChatWindow = memo(
   ({
     currentUser,
@@ -266,8 +281,9 @@ const ChatWindow = memo(
 
     if (!conversation) {
       return (
-        <main className="ps-chat-canvas flex flex-1 flex-col items-center justify-center p-4 text-center sm:p-6">
-          <div className="w-full max-w-md rounded-3xl border border-sky-200/80 bg-white/90 p-5 shadow-lg shadow-sky-900/5 backdrop-blur-md sm:p-8 dark:border-slate-800 dark:bg-slate-900/90 dark:shadow-black/40">
+        <main className="ps-chat-canvas relative flex flex-1 flex-col items-center justify-center overflow-hidden p-4 text-center sm:p-6">
+          <ChatWatermark />
+          <div className="relative z-10 w-full max-w-md rounded-3xl border border-sky-200/80 bg-white/90 p-5 shadow-lg shadow-sky-900/5 backdrop-blur-md sm:p-8 dark:border-slate-800 dark:bg-slate-900/90 dark:shadow-black/40">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-100 text-sky-600 ring-1 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-400 dark:ring-sky-500/30">
               <Radio className="h-7 w-7" />
             </div>
@@ -338,7 +354,7 @@ const ChatWindow = memo(
     return (
       <main className="relative flex h-full min-w-0 flex-1 flex-col bg-[#F3F9FF] dark:bg-[#0B1120]">
         {/* Chat Header */}
-        <header className="z-10 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sky-200/80 bg-white/95 px-2.5 backdrop-blur-md sm:h-16 sm:gap-3 sm:px-5 dark:border-slate-800 dark:bg-slate-900/95">
+        <header className="z-10 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sky-200/80 bg-white/95 px-3 backdrop-blur-md sm:h-16 sm:gap-3 sm:px-5 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
@@ -438,13 +454,17 @@ const ChatWindow = memo(
 
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <div className="relative flex min-w-0 flex-1 flex-col">
-            <div
-              ref={scrollContainerRef}
-              onScroll={handleScroll}
-              className="ps-chat-canvas ps-scroll flex-1 overflow-y-auto px-2.5 py-4 sm:px-6"
-            >
+            <div className="ps-chat-canvas relative flex min-h-0 flex-1 flex-col">
+              <ChatWatermark />
+              <div
+                ref={scrollContainerRef}
+                onScroll={handleScroll}
+                className="ps-scroll relative z-10 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-3 sm:px-6 lg:px-10"
+              >
               {loadingMessages ? (
-                <MessageThreadSkeleton />
+                <div className="w-full">
+                  <MessageThreadSkeleton />
+                </div>
               ) : messages.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center py-8 text-center">
                   <div className="w-full max-w-sm rounded-3xl border border-sky-200/80 bg-white/95 p-5 shadow-sm sm:p-6 dark:border-slate-800 dark:bg-slate-900/95">
@@ -472,7 +492,7 @@ const ChatWindow = memo(
                   </div>
                 </div>
               ) : (
-                <div className="mx-auto max-w-3xl pb-2">
+                <div className="w-full pb-2">
                   {/* Cursor Pagination Trigger */}
                   {hasMoreMessages && (
                     <div className="mb-3 flex justify-center">
@@ -532,18 +552,19 @@ const ChatWindow = memo(
                   <div ref={messagesEndRef} />
                 </div>
               )}
-            </div>
+              </div>
 
-            {showScrollBottom && (
-              <button
-                type="button"
-                onClick={scrollToLatest}
-                aria-label="Scroll to latest messages"
-                className="absolute right-4 bottom-24 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-sky-200 bg-white text-sky-700 shadow-md transition hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none sm:right-5 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-400 dark:hover:bg-slate-800"
-              >
-                <ArrowDown className="h-4 w-4" />
-              </button>
-            )}
+              {showScrollBottom && (
+                <button
+                  type="button"
+                  onClick={scrollToLatest}
+                  aria-label="Scroll to latest messages"
+                  className="absolute right-3 bottom-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-sky-200 bg-white text-sky-700 shadow-md transition hover:bg-sky-50 focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:outline-none sm:right-5 lg:right-6 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-400 dark:hover:bg-slate-800"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </button>
+              )}
+            </div>
 
             <MessageComposer
               conversationId={conversation._id}
